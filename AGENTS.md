@@ -86,9 +86,13 @@ Python と Node の準備・版は `.github/actions/` にまとめてある。
   戻し方) を出して、承認を得てから着手する。Claude Code では `/refactor-plan` で作る (出典は `NOTICE.md`)。
   既存のテスト (`pytest`・`node --test tests/web/*.test.mjs`) が通ることを、各段階で確かめる。
 - 次にやることは GitHub の Issue に、決めたことの理由と計測の記録は `docs/decisions.md` に書く。ここには書かない。
+- **自律的な開発 (autodev)**: GitHub Actions の `autodev-*.yml` で、Claude が計画 (Issue) → 実装 (PR) →
+  指摘への対応を回す。マージは持ち主。指示は `.github/autodev/`、仕組みは `docs/autodev.md`。
+  Claude は `.github/workflows/` と `.github/autodev/` を変えない。
 
 ## 参照
 
 - 決めたことと理由・計測の記録: `docs/decisions.md`。次にやること: GitHub の Issue
 - 学習・追加学習・評価: `training/README.md`。モデルの公開: `docs/publish-model.md`
+- 自律的な開発 (計画 → 実装 → 対応を回す GitHub Actions): `docs/autodev.md`
 - 競合調査: `docs/competitors.md`。Cloudflare での公開: `docs/deploy-cloudflare.md`。検出サーバーを置く場所 (クラウドの候補): `docs/hosting.md`
