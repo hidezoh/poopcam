@@ -87,7 +87,7 @@ Python と Node の準備・版は `.github/actions/` にまとめてある。
   既存のテスト (`pytest`・`node --test tests/web/*.test.mjs`) が通ることを、各段階で確かめる。
 - 次にやることは GitHub の Issue に、決めたことの理由と計測の記録は `docs/decisions.md` に書く。ここには書かない。
 - **自律的な開発 (autodev)**: GitHub Actions の `autodev-*.yml` で、Claude が計画 (Issue) → 実装 (PR) →
-  指摘への対応を回す。マージは持ち主。指示は `.github/autodev/`、仕組みは `docs/autodev.md`。
+  指摘への対応を回す。動かすのも (手動のみ)、マージも持ち主。指示は `.github/autodev/`、仕組みは `docs/autodev.md`。
   Claude は `.github/workflows/` と `.github/autodev/` を変えない。
 
 ## 参照

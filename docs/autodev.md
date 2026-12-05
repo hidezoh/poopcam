@@ -1,7 +1,8 @@
 # 自律的な開発 (autodev)
 
 Claude が、**次にやることを決めて Issue を立て、実装して PR を出し、レビューの指摘に対応する**までを、
-GitHub Actions の上で自分で回す仕組みです。**マージは持ち主がします** (自動のマージはしません)。
+GitHub Actions の上で進める仕組みです。**動かすのは持ち主で (手動の実行だけ)、マージも持ち主がします**
+(定期の実行も、自動のマージもしません)。
 
 レビューは、実装した Claude が PR を出す前に、新しいサブエージェントに頼みます。Codex の自動レビューは止めました
 (2026-12-05)。持ち主が PR に `@codex review` と書いたときだけ Codex の指摘が来て、それには「対応」が応えます。
@@ -10,21 +11,21 @@ GitHub Actions の上で自分で回す仕組みです。**マージは持ち主
 
 ```mermaid
 flowchart LR
-  plan["autodev 計画 (毎日)"] -->|Issue を立てる| ready["Issue: autodev:ready"]
+  plan["autodev 計画 (手動)"] -->|Issue を立てる| ready["Issue: autodev:ready"]
   plan -->|人の手が要る| human["Issue: autodev:needs-human"]
-  ready --> impl["autodev 実装 (3 時間ごと)"]
+  ready --> impl["autodev 実装 (手動)"]
   impl -->|サブエージェントのレビューのあと、PR を出す| pr["PR: autodev"]
   pr --> ci["CI と持ち主のコメント"]
-  ci --> follow["autodev 対応 (1 時間ごと)"]
+  ci --> follow["autodev 対応 (手動)"]
   follow -->|直して push| ci
   pr --> owner["持ち主がマージ"]
 ```
 
 | ワークフロー | いつ | すること | Claude を呼ばないとき |
 |---|---|---|---|
-| `autodev-plan.yml` (計画) | 毎日 3:23 (日本時間)・手動 | 方針 (`docs/decisions.md`・README・持ち主の Issue) を読み、次にやることを多くても 2 件 Issue にする。終わったら実装を呼ぶ | 実装を待つ Issue が 3 件以上ある。autodev の開いた Issue が 8 件以上ある |
-| `autodev-implement.yml` (実装) | 3 時間ごと・手動 (Issue の番号を指定できる) | `autodev:ready` の Issue を 1 つ選び、ブランチ `autodev/issue-<番号>` で実装し、テストを通し、サブエージェントのレビューを受けてから PR を出す | autodev の開いた PR が 2 件以上ある。実装できる Issue がない (前提の Issue が開いている、など) |
-| `autodev-followup.yml` (対応) | 1 時間ごと・手動 (PR の番号を指定できる) | 持ち主 (と、持ち主が頼んだときの Codex) の新しい書き込み、CI の失敗、`main` との衝突に対応して push する | 対応することがない。同じ PR で 6 回対応した |
+| `autodev-plan.yml` (計画) | 手動 | 方針 (`docs/decisions.md`・README・持ち主の Issue) を読み、次にやることを多くても 2 件 Issue にする。終わったら実装を呼ぶ | 実装を待つ Issue が 3 件以上ある。autodev の開いた Issue が 8 件以上ある |
+| `autodev-implement.yml` (実装) | 手動 (Issue の番号を指定できる)。計画が終わったときにも動く | `autodev:ready` の Issue を 1 つ選び、ブランチ `autodev/issue-<番号>` で実装し、テストを通し、サブエージェントのレビューを受けてから PR を出す | autodev の開いた PR が 2 件以上ある。実装できる Issue がない (前提の Issue が開いている、など) |
+| `autodev-followup.yml` (対応) | 手動 (PR の番号を指定できる) | 持ち主 (と、持ち主が頼んだときの Codex) の新しい書き込み、CI の失敗、`main` との衝突に対応して push する | 対応することがない。同じ PR で 6 回対応した |
 
 Claude を呼ぶかどうかは、先に `scripts/autodev.py` が GitHub の様子を見て決めます (Claude を使わないので、
 費用はかかりません)。Claude への指示は `.github/autodev/` の `plan.md`・`implement.md`・`followup.md` です。
@@ -61,21 +62,27 @@ Claude を呼ぶかどうかは、先に `scripts/autodev.py` が GitHub の様�
    (`tests/test_deploy_cloudflare.py::test_actions_pinned_by_sha` が失敗します)。公開から 2 週間以上たった版の
    SHA を選び、`@<SHA> # v1.x.x` に書き換えます。調べ方:
    `git ls-remote https://github.com/anthropics/claude-code-action refs/tags/v1`
-5. **スイッチを入れる** (Settings → Secrets and variables → Actions → Variables): `AUTODEV_ENABLED` を `true`。
-   入れるまでは、定期の実行は何もしません (手動の実行は、いつでも動きます)。
-   最初は、Actions の画面から「autodev 計画」を手動で 1 回動かし、立った Issue を見てから入れると安心です。
+5. **Codex の自動レビューを切る** (Codex の設定)。リポジトリのファイルには、自動レビューを入れる設定がありません。
 
 ### いつも
 
-- 出てきた PR を読み、マージするか決める。直してほしいことは、PR にコメントすれば、次の「対応」で直します。
-- 止めたいときは、Issue・PR に `autodev:hold` を付ける。全部止めるときは、`AUTODEV_ENABLED` を `false` にする。
+3 つとも、定期の実行はしません (Actions の時間を使わないため)。Actions の画面で、ワークフローを選んで
+「Run workflow」を押すか、`gh workflow run` で動かします。
+
+```bash
+gh workflow run autodev-plan.yml                 # 計画 (終わると、実装も動く)
+gh workflow run autodev-implement.yml -f issue=  # 実装 (番号を入れると、その Issue)
+gh workflow run autodev-followup.yml -f pr=      # 対応 (番号を入れると、その PR)
+```
+
+- 出てきた PR を読み、マージするか決める。直してほしいことは、PR にコメントしてから「対応」を動かします。
+- 止めたいときは、Issue・PR に `autodev:hold` を付ける。動かさなければ、何も進みません。
 - 人の作業が要る Issue (`autodev:needs-human`) を片付ける。
 
 ## 設定 (Variables)
 
 | 名前 | 既定 | 意味 |
 |---|---|---|
-| `AUTODEV_ENABLED` | (なし) | `true` のときだけ、定期の実行が動く |
 | `AUTODEV_PLAN_COUNT` | 2 | 1 回の計画で立てる Issue の数の上限 |
 | `AUTODEV_MAX_READY` | 3 | 実装を待つ Issue がこれより少ないときだけ計画する |
 | `AUTODEV_MAX_OPEN_ISSUES` | 8 | autodev の開いた Issue がこれ以上なら計画しない |
