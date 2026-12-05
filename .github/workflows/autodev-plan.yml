@@ -1,0 +1,105 @@
+# Claude が、次にやることを決めて Issue を立てる (計画)。仕組みと設定は docs/autodev.md。
+# - 毎日 1 回と、手動 (workflow_dispatch)。毎日の実行は、リポジトリの Variables の AUTODEV_ENABLED が
+#   true のときだけ動く (手動の実行は、いつでも動く)。
+# - 実装を待つ Issue が足りているときは、Claude を呼ばない (scripts/autodev.py plan-needed)。
+# - 立て終わったら、実装のワークフローを呼ぶ。
+# 公開リポジトリなので、Actions のログは誰でも読める。Claude の出力の全文は出さない (show_full_output は既定のまま)。
+name: autodev 計画
+
+on:
+  schedule:
+    - cron: "23 18 * * *" # 毎日 3:23 (日本時間)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 実装を待つ Issue が足りていても、計画する
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autodev-plan
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AUTODEV_OWNER: ${{ vars.AUTODEV_OWNER }}
+  AUTODEV_BOTS: ${{ vars.AUTODEV_BOTS }}
+  AUTODEV_MAX_READY: ${{ vars.AUTODEV_MAX_READY }}
+  AUTODEV_MAX_OPEN_ISSUES: ${{ vars.AUTODEV_MAX_OPEN_ISSUES }}
+
+jobs:
+  check:
+    name: autodev 計画が要るか
+    if: github.event_name == 'workflow_dispatch' || vars.AUTODEV_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # ラベルを作る
+    outputs:
+      needed: ${{ steps.check.outputs.needed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python
+        with:
+          install: requests
+      - name: ラベルを作る (なければ)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python scripts/autodev.py ensure-labels
+      - id: check
+        name: 実装を待つ Issue の数を見る
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          if [ "$FORCE" = true ]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            python scripts/autodev.py plan-needed
+          fi
+
+  plan:
+    name: autodev 計画して Issue を立てる
+    needs: check
+    if: needs.check.outputs.needed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write # Claude の GitHub App のトークンを受け取る
+      actions: write # 終わったら、実装のワークフローを呼ぶ
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 50
+          persist-credentials: false
+      - uses: anthropics/claude-code-action@v1 # TODO: コミットの SHA で固定する (docs/autodev.md)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # 空なら Claude の GitHub App のトークンを使う (docs/autodev.md の「GitHub のトークン」)
+          github_token: ${{ secrets.AUTODEV_GH_TOKEN }}
+          prompt: |
+            `.github/autodev/plan.md` を読み、その手順に従ってください。
+            REPO: ${{ github.repository }}
+            OWNER: ${{ vars.AUTODEV_OWNER || github.repository_owner }}
+            BOTS: ${{ vars.AUTODEV_BOTS || 'claude[bot]' }}
+            COUNT: ${{ vars.AUTODEV_PLAN_COUNT || '2' }}
+          claude_args: |
+            --max-turns 60
+            --allowedTools "Read,Glob,Grep,Write,Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh label list:*),Bash(git log:*),Bash(git show:*)"
+      - name: 実装のワークフローを呼ぶ
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run autodev-implement.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"
