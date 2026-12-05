@@ -1,14 +1,11 @@
 # Claude が、次にやることを決めて Issue を立てる (計画)。仕組みと設定は docs/autodev.md。
-# - 毎日 1 回と、手動 (workflow_dispatch)。毎日の実行は、リポジトリの Variables の AUTODEV_ENABLED が
-#   true のときだけ動く (手動の実行は、いつでも動く)。
+# - 手動 (workflow_dispatch) だけで動く。Actions の時間を使わないよう、定期の実行はしない。
 # - 実装を待つ Issue が足りているときは、Claude を呼ばない (scripts/autodev.py plan-needed)。
 # - 立て終わったら、実装のワークフローを呼ぶ。
 # 公開リポジトリなので、Actions のログは誰でも読める。Claude の出力の全文は出さない (show_full_output は既定のまま)。
 name: autodev 計画
 
 on:
-  schedule:
-    - cron: "23 18 * * *" # 毎日 3:23 (日本時間)
   workflow_dispatch:
     inputs:
       force:
@@ -36,7 +33,6 @@ env:
 jobs:
   check:
     name: autodev 計画が要るか
-    if: github.event_name == 'workflow_dispatch' || vars.AUTODEV_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

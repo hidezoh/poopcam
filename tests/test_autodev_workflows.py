@@ -1,7 +1,7 @@
 """autodev のワークフロー (.github/workflows/autodev-*.yml) の決まりを確かめる (docs/autodev.md)。
 
 自動でマージしないこと、Claude が作る PR で CI が動くこと (GITHUB_TOKEN を Claude に渡さない)、
-定期の実行はスイッチ (AUTODEV_ENABLED) を入れたときだけ動くこと、を守る。
+手動の実行 (workflow_dispatch) だけで動くこと (Actions の時間を使わない)、を守る。
 """
 
 import re
@@ -48,14 +48,9 @@ def test_never_merges(path):
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
-def test_schedule_needs_switch(path):
-    data = load(path)
-    assert "schedule" in data["on"]
-    assert "workflow_dispatch" in data["on"]
-    first = next(iter(data["jobs"].values()))
-    assert first["if"] == (
-        "github.event_name == 'workflow_dispatch' || vars.AUTODEV_ENABLED == 'true'"
-    )
+def test_manual_only(path):
+    # 定期の実行やイベントでは動かさない (持ち主が手動で動かす。2026-12-05)
+    assert list(load(path)["on"]) == ["workflow_dispatch"]
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)

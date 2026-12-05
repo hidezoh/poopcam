@@ -1,6 +1,6 @@
 # Claude が、autodev の PR に来た指摘・CI の失敗・main との衝突に対応する (対応)。仕組みと設定は docs/autodev.md。
-# - 1 時間ごとと、手動 (workflow_dispatch。PR の番号を指定できる)。定期の実行は、リポジトリの Variables の
-#   AUTODEV_ENABLED が true のときだけ動く。
+# - 手動 (workflow_dispatch。PR の番号を指定できる) だけで動く。Actions の時間を使わないよう、定期の実行は
+#   しない。
 # - 対応することがない (持ち主・Codex の新しい書き込みも、失敗も、衝突もない) ときは、Claude を呼ばない。
 #   Codex の自動レビューは止めた (持ち主が @codex review と頼んだときだけ、Codex の指摘が来る)
 #   (scripts/autodev.py followup-target)。1 つの PR で対応する回数には上限がある (AUTODEV_MAX_FOLLOWUPS、既定 6)。
@@ -9,8 +9,6 @@
 name: autodev 対応
 
 on:
-  schedule:
-    - cron: "47 * * * *"
   workflow_dispatch:
     inputs:
       pr:
@@ -38,7 +36,6 @@ env:
 jobs:
   pick:
     name: autodev 対応が要る PR を選ぶ
-    if: github.event_name == 'workflow_dispatch' || vars.AUTODEV_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

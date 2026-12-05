@@ -1,6 +1,6 @@
 # Claude が、autodev:ready の Issue を 1 つ実装して PR を出す (実装)。仕組みと設定は docs/autodev.md。
-# - 3 時間ごとと、手動 (workflow_dispatch。Issue の番号を指定できる)。定期の実行は、リポジトリの Variables の
-#   AUTODEV_ENABLED が true のときだけ動く。計画のワークフローも、終わったらこれを呼ぶ。
+# - 手動 (workflow_dispatch。Issue の番号を指定できる) だけで動く。Actions の時間を使わないよう、定期の実行は
+#   しない。計画のワークフローも、終わったらこれを呼ぶ。
 # - autodev の開いた PR が上限 (AUTODEV_MAX_OPEN_PRS、既定 2) に達していたら、Claude を呼ばない。
 # - マージはしない (持ち主がする)。
 # Claude が gh で PR を作るときは、Claude の GitHub App (か AUTODEV_GH_TOKEN) のトークンを使う。
@@ -8,8 +8,6 @@
 name: autodev 実装
 
 on:
-  schedule:
-    - cron: "17 */3 * * *"
   workflow_dispatch:
     inputs:
       issue:
@@ -37,7 +35,6 @@ env:
 jobs:
   pick:
     name: autodev 次の Issue を選ぶ
-    if: github.event_name == 'workflow_dispatch' || vars.AUTODEV_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
