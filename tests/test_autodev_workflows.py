@@ -95,3 +95,12 @@ def test_prompts_mark_claude_writing():
         assert "<!-- autodev -->" in text
     followup = (ROOT / ".github" / "autodev" / "followup.md").read_text(encoding="utf-8")
     assert "<!-- autodev:followup -->" in followup
+
+
+def test_does_not_request_codex_review():
+    # Codex の自動レビューは止めた (2026-12-05)。autodev から Codex を呼ばない
+    files = [*(ROOT / ".github" / "autodev").glob("*.md"), *WORKFLOWS]
+    for f in files:
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if "@codex review" in line:
+                assert "書きません" in line or "頼んだとき" in line, (f.name, line)

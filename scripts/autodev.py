@@ -16,7 +16,8 @@ GitHub Actions の autodev-*.yml が、Claude を呼ぶ前に動かす。Claude 
 - Issue は、持ち主 (`AUTODEV_OWNER`) か Claude (`AUTODEV_BOTS`) が立てたものだけを扱う。
 - 実装するのは、`autodev:ready` のラベルが付いたものだけ
   (ラベルは、書き込みの権限がある人しか付けられない)。
-- PR への対応のきっかけにするのは、持ち主と Codex (`AUTODEV_REVIEWERS`) の書き込みだけ。
+- PR への対応のきっかけにするのは、持ち主と、持ち主が頼んだときの Codex (`AUTODEV_REVIEWERS`)
+  の書き込みだけ。
 
 設定 (環境変数。リポジトリの Variables から渡す):
 - AUTODEV_MAX_READY (既定 3): 実装を待つ Issue がこの数より少ないときだけ、計画を動かす
