@@ -3,6 +3,9 @@
 Claude が、**次にやることを決めて Issue を立て、実装して PR を出し、レビューの指摘に対応する**までを、
 GitHub Actions の上で自分で回す仕組みです。**マージは持ち主がします** (自動のマージはしません)。
 
+レビューは、実装した Claude が PR を出す前に、新しいサブエージェントに頼みます。Codex の自動レビューは止めました
+(2026-12-05)。持ち主が PR に `@codex review` と書いたときだけ Codex の指摘が来て、それには「対応」が応えます。
+
 ## 流れ
 
 ```mermaid
@@ -10,8 +13,8 @@ flowchart LR
   plan["autodev 計画 (毎日)"] -->|Issue を立てる| ready["Issue: autodev:ready"]
   plan -->|人の手が要る| human["Issue: autodev:needs-human"]
   ready --> impl["autodev 実装 (3 時間ごと)"]
-  impl -->|PR を出す| pr["PR: autodev"]
-  pr --> ci["CI と Codex のレビュー"]
+  impl -->|サブエージェントのレビューのあと、PR を出す| pr["PR: autodev"]
+  pr --> ci["CI と持ち主のコメント"]
   ci --> follow["autodev 対応 (1 時間ごと)"]
   follow -->|直して push| ci
   pr --> owner["持ち主がマージ"]
@@ -20,8 +23,8 @@ flowchart LR
 | ワークフロー | いつ | すること | Claude を呼ばないとき |
 |---|---|---|---|
 | `autodev-plan.yml` (計画) | 毎日 3:23 (日本時間)・手動 | 方針 (`docs/decisions.md`・README・持ち主の Issue) を読み、次にやることを多くても 2 件 Issue にする。終わったら実装を呼ぶ | 実装を待つ Issue が 3 件以上ある。autodev の開いた Issue が 8 件以上ある |
-| `autodev-implement.yml` (実装) | 3 時間ごと・手動 (Issue の番号を指定できる) | `autodev:ready` の Issue を 1 つ選び、ブランチ `autodev/issue-<番号>` で実装し、テストを通して PR を出す | autodev の開いた PR が 2 件以上ある。実装できる Issue がない (前提の Issue が開いている、など) |
-| `autodev-followup.yml` (対応) | 1 時間ごと・手動 (PR の番号を指定できる) | 持ち主・Codex の新しい書き込み、CI の失敗、`main` との衝突に対応して push し、`@codex review` を頼み直す | 対応することがない。同じ PR で 6 回対応した |
+| `autodev-implement.yml` (実装) | 3 時間ごと・手動 (Issue の番号を指定できる) | `autodev:ready` の Issue を 1 つ選び、ブランチ `autodev/issue-<番号>` で実装し、テストを通し、サブエージェントのレビューを受けてから PR を出す | autodev の開いた PR が 2 件以上ある。実装できる Issue がない (前提の Issue が開いている、など) |
+| `autodev-followup.yml` (対応) | 1 時間ごと・手動 (PR の番号を指定できる) | 持ち主 (と、持ち主が頼んだときの Codex) の新しい書き込み、CI の失敗、`main` との衝突に対応して push する | 対応することがない。同じ PR で 6 回対応した |
 
 Claude を呼ぶかどうかは、先に `scripts/autodev.py` が GitHub の様子を見て決めます (Claude を使わないので、
 費用はかかりません)。Claude への指示は `.github/autodev/` の `plan.md`・`implement.md`・`followup.md` です。
@@ -80,21 +83,20 @@ Claude を呼ぶかどうかは、先に `scripts/autodev.py` が GitHub の様�
 | `AUTODEV_MAX_FOLLOWUPS` | 6 | 1 つの PR で対応を繰り返す回数の上限 |
 | `AUTODEV_OWNER` | リポジトリの持ち主 | 信じる人 (Issue の書き手・レビューする人) |
 | `AUTODEV_BOTS` | `claude[bot]` | Claude の名前 (Claude が立てた Issue も扱う) |
-| `AUTODEV_REVIEWERS` | `chatgpt-codex-connector[bot]` | 指摘に対応するレビューの書き手 |
+| `AUTODEV_REVIEWERS` | `chatgpt-codex-connector[bot]` | 持ち主のほかに、指摘に対応するレビューの書き手 (持ち主が `@codex review` と頼んだときの Codex) |
 
 ## GitHub のトークン
 
 既定では、Claude の GitHub App のトークンを使います (コミットと PR は `claude[bot]` の名前になります)。
-Codex が `claude[bot]` の `@codex review` に応えないときは、持ち主が PR に `@codex review` と書くか、
-このリポジトリだけに絞った fine-grained の個人のトークン (Contents・Issues・Pull requests の読み書き) を
-secret `AUTODEV_GH_TOKEN` に置きます。置くと、Claude は持ち主の名前で書き込みます。Claude の書き込みは、
+持ち主の名前で書き込ませたいときは、このリポジトリだけに絞った fine-grained の個人のトークン
+(Contents・Issues・Pull requests の読み書き) を secret `AUTODEV_GH_TOKEN` に置きます。置くと、Claude は持ち主の名前で書き込みます。Claude の書き込みは、
 本文の `<!-- autodev -->` の印で見分けているので、どちらでも動きます。
 
 ## 安全のために決めたこと
 
 - **信じる入力を絞る。** 公開リポジトリなので、誰でも Issue やコメントを書けます。扱う Issue は、持ち主か
   Claude が立てたものだけ。実装するのは `autodev:ready` (書き込みの権限がないと付けられない) のものだけ。
-  PR への対応のきっかけにするのは、持ち主と Codex の書き込みだけ。ほかの人の書き込みは、材料として読むだけにします。
+  PR への対応のきっかけにするのは、持ち主と (持ち主が頼んだときの) Codex の書き込みだけ。ほかの人の書き込みは、材料として読むだけにします。
 - **マージ・承認・`main` への push・force push をさせない。** Claude に許すコマンドの一覧 (`--allowedTools`) に
   入れず、禁じる一覧 (`--disallowedTools`) にも入れます。`gh api` は、対応の中で行へのコメントに返信する
   1 つの PR のパスだけを許します。`tests/test_autodev_workflows.py` が、これを確かめます。
