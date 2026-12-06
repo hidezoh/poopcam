@@ -90,29 +90,19 @@ WORK=$(mktemp -d) && deploy/cloudflare/build-site.sh "$WORK"   # 公開用のフ
 (cd "$WORK" && npx wrangler@4.162.0 dev)   # 公開版と同じ配り方。PWA で、フンの写真・録画に枠が付くこと
 ```
 
-`poopcam-server` は、`web-camera/vendor/` のモデルではなく、サーバーが使っているモデルを PWA に配ります。
-サーバーで試すときは、同じファイルを `MODEL_PATH` に置き、`MODEL_UPDATE=off` にして確かめます
-(README の「1. モデルを用意する」。`auto` のままだと、今の一覧ファイルの版に切り替わります)。一覧ファイルにまだない版は
-「手元のモデル」として扱うので、PWA の「このスマホ」で試すときは、`SERVER_API_TOKEN` を設定し、PWA の設定に
-アクセストークンを入れます。
-
 ### 7. 一覧ファイルを PR で更新する (配り始める)
 
-`models/latest.json` を新しい版に書き換えて、PR を出します。PR がマージされて `main` に入った時点で、「最新」が変わります
-(サーバー版が一覧ファイルを取りに行く URL は `https://raw.githubusercontent.com/hidezoh/poopcam/main/models/latest.json` 。
-数分キャッシュされるので、少し遅れて配られます)。同じ PR で、README の「1. モデルを用意する」の例も新しい版にします。
-
-- `MODEL_UPDATE=auto` のサーバー版 (`poopcam-server` と `poopcam`) は、次に確かめたとき (既定は 1 日 1 回と起動時) に、
-  新しい版を取得して、再起動せずに切り替えます。`TARGET_CLASSES` のクラスが `names` にない版には切り替えないので、
-  クラス名を変えるときは、README と `.env.example` の勧める `TARGET_CLASSES` も同じ PR で直します。
+`models/latest.json` を新しい版に書き換えて、PR を出します。PR がマージされて `main` に入ると、自動の公開
+(`.github/workflows/deploy-pwa.yml`) が、公開版の PWA を新しい版のモデルに替えます。開いたままのスマホも、次に確かめたとき
+(監視を始めるときと 1 時間ごと) に、再起動せずに切り替わります。
 
 - `pytest` が、一覧ファイルの書式 (必須の項目、`sha256` が 64 桁の 16 進、`url` がこのリポジトリの Releases か) を確かめます。
 - 前の版に戻すときも、一覧ファイルを前の版に戻す PR を出します。
 
 ## 一覧ファイル (`models/latest.json`)
 
-「最新のモデル」を決めるファイルです。`scripts/prepare_web.py` (公開版の PWA の `vendor/`)・サーバー版のモデルの更新
-(`poopcam.model_update`。README の「モデルの自動更新」)・公開版の自動公開 (`scripts/check_pwa.py`) が読みます
+「最新のモデル」を決めるファイルです。`scripts/prepare_web.py` (公開版の PWA の `vendor/`) と、公開版の自動公開
+(`scripts/check_pwa.py`) が読みます
 (読む処理は `poopcam.model_manifest`)。ブラウザ版は、これから作った `vendor/model.json` を読んで、新しい版に切り替えます。
 
 ```json
@@ -138,7 +128,7 @@ WORK=$(mktemp -d) && deploy/cloudflare/build-site.sh "$WORK"   # 公開用のフ
 | `label` | 画面に出す日本語の表示名。用途で表し、カメラのメーカー名・商品名を入れない |
 | `url` | このリポジトリの Releases のファイル (`https://github.com/hidezoh/poopcam/releases/download/` の下の `.onnx`)。ほかの場所を指していたら、読む側で断る |
 | `sha256` | SHA-256 (64 桁の 16 進、小文字)。取得したら必ず確かめる |
-| `size` | バイト数。上限は 100MB (ラズパイの SD カードと通信量のため) |
+| `size` | バイト数。上限は 100MB (スマホに配る大きさと通信量のため) |
 | `names` | クラス名 (クラスの番号の順)。ONNX を開かなくても (`onnxruntime` がなくても) クラス名が分かる。`prepare_web.py` は、`onnxruntime` があれば ONNX のメタデータと同じかも確かめる |
 | `target_classes` | 知らせる対象にするクラス (`names` の中から) |
 | `recommended` | 勧める使い方 (任意)。`tiles` はタイルの分け方 (`4x2` の形か `none`)。カメラによって変わるので、使う側の設定は上書きせず、表示やログに出すだけにする |
@@ -149,8 +139,7 @@ WORK=$(mktemp -d) && deploy/cloudflare/build-site.sh "$WORK"   # 公開用のフ
 
 `scripts/prepare_web.py` が、一覧ファイルから書き出します。ブラウザは ONNX のメタデータを読めず、版も見分けられないためです。
 ブラウザは、監視を始めるときと 1 時間ごとにこのファイルを取り直し、版 (`sha256`・`url`・`target_classes`) が変わっていたら、
-新しいモデルに切り替えます (#40)。`poopcam-server` が配る PWA では、サーバーが今使っているモデルから、サーバーが同じ形で
-作ります (`recommended` はありません。手元のモデルの `url` は `../api/model/local-<SHA-256 の先頭 16 桁>.onnx` で、トークンが要ります)。
+新しいモデルに切り替えます (#40)。
 
 | 項目 | 一覧ファイルの版 | `--model` で手元のモデルを使ったとき |
 |---|---|---|
@@ -183,13 +172,8 @@ WORK=$(mktemp -d) && deploy/cloudflare/build-site.sh "$WORK"   # 公開用のフ
 
 画像全体を 1 回で検出する使い方では、見つかりません。
 
-    MODEL_PATH=src/poopcam/models/poop-overhead.onnx
-    TARGET_CLASSES=["Poop"]
-    CONFIDENCE_THRESHOLD=0.5
-    DETECT_TILE_COLS=3
-    DETECT_TILE_ROWS=2
-
-4K の映像を 3x2 のタイルに分けて検出します (推論は 1 コマあたり 6 回)。
+PWA の設定の「タイル分割」を 4x2 (既定) にします。4K の映像を 4x2 のタイルと画像全体に分けて検出します
+(推論は 1 コマあたり 9 回)。
 
 ## 学習データ
 
