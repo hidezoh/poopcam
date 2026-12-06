@@ -1,0 +1,131 @@
+# Claude が、autodev:ready の Issue を 1 つ実装して PR を出す (実装)。仕組みと設定は docs/autodev.md。
+# - 手動 (workflow_dispatch。Issue の番号を指定できる) だけで動く。Actions の時間を使わないよう、定期の実行は
+#   しない。計画のワークフローも、終わったらこれを呼ぶ。
+# - autodev の開いた PR が上限 (AUTODEV_MAX_OPEN_PRS、既定 2) に達していたら、Claude を呼ばない。
+# - マージはしない (持ち主がする)。
+# Claude が gh で PR を作るときは、Claude の GitHub App (か AUTODEV_GH_TOKEN) のトークンを使う。
+# GITHUB_TOKEN で作った PR では、CI が動かないため。だから、ジョブ全体の env に GH_TOKEN を置かない。
+name: autodev 実装
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: 実装する Issue の番号 (空なら、次の Issue を選ぶ)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# 同時に 1 本だけ (同じ Issue を 2 本で実装しない)
+concurrency:
+  group: autodev-implement
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AUTODEV_OWNER: ${{ vars.AUTODEV_OWNER }}
+  AUTODEV_BOTS: ${{ vars.AUTODEV_BOTS }}
+  AUTODEV_MAX_OPEN_PRS: ${{ vars.AUTODEV_MAX_OPEN_PRS }}
+
+jobs:
+  pick:
+    name: autodev 次の Issue を選ぶ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      issue: ${{ steps.pick.outputs.issue }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python
+        with:
+          install: requests
+      - id: pick
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_ISSUE: ${{ inputs.issue }}
+        run: |
+          if [ -n "$INPUT_ISSUE" ]; then
+            if ! [[ "$INPUT_ISSUE" =~ ^[0-9]+$ ]]; then
+              echo "::error::Issue の番号は数字で指定してください"
+              exit 1
+            fi
+            echo "issue=$INPUT_ISSUE" >> "$GITHUB_OUTPUT"
+          else
+            python scripts/autodev.py next-issue
+          fi
+
+  implement:
+    name: autodev 実装して PR を出す
+    needs: pick
+    if: needs.pick.outputs.issue != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      id-token: write # Claude の GitHub App のトークンを受け取る
+    env:
+      ISSUE: ${{ needs.pick.outputs.issue }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/python
+      - uses: ./.github/actions/node
+      - name: Issue を「実装中」にする
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label autodev,autodev:in-progress
+          gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label autodev:ready || true
+      - uses: anthropics/claude-code-action@v1 # TODO: コミットの SHA で固定する (docs/autodev.md)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # 空なら Claude の GitHub App のトークンを使う (docs/autodev.md の「GitHub のトークン」)
+          github_token: ${{ secrets.AUTODEV_GH_TOKEN }}
+          prompt: |
+            `.github/autodev/implement.md` を読み、その手順で Issue を実装してください。
+            REPO: ${{ github.repository }}
+            ISSUE: ${{ needs.pick.outputs.issue }}
+            OWNER: ${{ vars.AUTODEV_OWNER || github.repository_owner }}
+            BOTS: ${{ vars.AUTODEV_BOTS || 'claude[bot]' }}
+          claude_args: |
+            --max-turns 250
+            --allowedTools "Read,Glob,Grep,Edit,MultiEdit,Write,TodoWrite,Agent,Task,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git switch:*),Bash(git checkout:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git push:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh pr list:*),Bash(gh pr diff:*),Bash(gh label list:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(ruff:*),Bash(node:*),Bash(python:*),Bash(python3:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(grep:*),Bash(find:*),Bash(mkdir:*)"
+            --disallowedTools "Bash(git push --force:*),Bash(git push -f:*),Bash(git push origin main:*),Bash(gh pr merge:*),Bash(gh pr review:*)"
+      - name: PR ができたかを確かめる (できていなければ、人に戻す)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "autodev/issue-$ISSUE" --state open \
+                 --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            echo "PR #$pr を出しました"
+            exit 0
+          fi
+          labels=$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name')
+          gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --remove-label autodev:in-progress || true
+          if grep -qx 'autodev:needs-human' <<<"$labels"; then
+            echo "Claude が、人の手が要ると書きました"
+            exit 0
+          fi
+          gh issue edit "$ISSUE" --repo "$GITHUB_REPOSITORY" --add-label autodev:needs-human
+          printf '自動の実装が、PR を出さずに終わりました。実行の記録: %s\n\n<!-- autodev -->\n' "$RUN_URL" \
+            | gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file -
+          echo "::warning::PR ができなかったので、Issue #$ISSUE を autodev:needs-human にしました"
