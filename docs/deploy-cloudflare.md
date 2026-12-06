@@ -1,6 +1,6 @@
-# Cloudflare で公開する (ブラウザ内検出版)
+# Cloudflare で公開する
 
-サーバーなしで動く PWA (`web-camera/`) を、Cloudflare Workers の静的アセットとして公開する手順です。
+古いスマホのペットカメラの PWA (`web-camera/`。ブラウザの中で検出する) を、Cloudflare Workers の静的アセットとして公開する手順です。
 2026-11-30 に、PR #2 の時点 (d824f49) の版を実際に公開して確かめ、同じ日に `main` の 3a7900d (`sw.js` は v9) で公開し直しました。
 
 **ふだんは GitHub Actions が公開し直します** (下の「自動の公開」、#41)。`main` で、公開するもの (`web-camera/`・一覧ファイル
@@ -10,14 +10,13 @@
 ## 公開すると
 
 - URL を知っている人は誰でも開けます。
-- ブラウザ内検出は、映像が端末の外に出ません。LINE / FCM には通知しません (音とバイブだけ)。
-- 検出サーバーがないので、PWA は `api/health` が 404 になることで「サーバーなし」と判断し、ブラウザの中で検出します。
+- 映像は端末の外に出ません。見つけたら、そのスマホの音とバイブで知らせます。
 
 ## 使うファイル
 
 | ファイル | 中身 |
 |---|---|
-| `deploy/cloudflare/_headers` | すべてのパスに付けるヘッダー (COOP / COEP・`nosniff`・`no-referrer`)。サーバーの `PWA_HEADERS` とそろえる (テストで確かめる) |
+| `deploy/cloudflare/_headers` | すべてのパスに付けるヘッダー (COOP / COEP・`nosniff`・`no-referrer`)。中身はテストで確かめる |
 | `deploy/cloudflare/wrangler.jsonc` | Worker の名前 (`poop-camera`)・静的アセットの場所 (`./site`)・見つからないパスを 404 にする設定 |
 | `deploy/cloudflare/build-site.sh` | 公開用のフォルダを作る (`<作業フォルダ>/site` と `<作業フォルダ>/wrangler.jsonc`) |
 | `scripts/check_pwa.py` | 公開用のフォルダ、または公開版が、一覧ファイルの版になっているかを確かめる (下の「確かめること」) |
@@ -74,9 +73,8 @@ URL は表示しません (引数ではなく環境変数で渡すのも、そ�
 - `sw.js` が、手元の `web-camera/sw.js` と同じ (静的ファイルが新しい版に替わっている)
 - ONNX Runtime Web の wasm の `Content-Type` が `application/wasm`
 - `/` に `_headers` のヘッダー (COOP / COEP など) が付いている
-- `api/health` が 404 (PWA が「サーバーなし」と判断する)
 
-ブラウザで開き、「停止中。開始すると、このスマホの中で見張ります (LINE には送りません)」と出ること、「画像・動画を選んで検出」でフンの写真に枠が付くことを確かめます。
+ブラウザで開き、「停止中。開始すると、このスマホの中で見張ります」と出ること、「画像・動画を選んで検出」でフンの写真に枠が付くことを確かめます。
 2026-11-30 の公開では、検証データのフンの写真 1 枚で `Poop 89%` を検出しました (Python 版は 0.887)。
 
 ## 自動の公開 (GitHub Actions)

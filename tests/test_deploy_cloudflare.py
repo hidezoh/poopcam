@@ -12,8 +12,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from poopcam.server import PWA_HEADERS
-
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy" / "cloudflare"
 BUILD = DEPLOY / "build-site.sh"
@@ -29,14 +27,19 @@ def load_jsonc(path: Path):
     return json.loads("\n".join(lines))
 
 
-def test_headers_match_server():
-    """_headers は、サーバーが PWA に付けるヘッダーとそろえる。
+def test_headers():
+    """_headers は、crossOriginIsolated (COOP / COEP) と、MIME の推測・リファラーを止める
+    ヘッダーを付ける。
 
-    Cache-Control だけは付けない (Cloudflare の既定 public, max-age=0, must-revalidate に任せる)。
+    Cache-Control は付けない (Cloudflare の既定 public, max-age=0, must-revalidate に任せる)。
     """
     headers = check_pwa.parse_headers_file((DEPLOY / "_headers").read_text(encoding="utf-8"))
-    server = {k: v for k, v in PWA_HEADERS.items() if k != "Cache-Control"}
-    assert headers == server
+    assert headers == {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+    }
 
 
 def test_wrangler_config():
