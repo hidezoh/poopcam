@@ -1,7 +1,7 @@
 [project]
 name = "poopcam"
 version = "0.1.0"
-description = "ラズパイ + カメラで犬のフンを検出し、LINE / FCM でスマホに通知する"
+description = "古いスマホをペットカメラにして、犬のフンをブラウザの中で検出する (PWA)。学習・モデルの公開の道具"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "AGPL-3.0-only"
@@ -10,28 +10,16 @@ dependencies = [
     "numpy>=1.24",
     "opencv-python-headless>=4.8",
     "onnxruntime>=1.16",
-    "pydantic>=2.5",
-    "pydantic-settings>=2.1",
     "requests>=2.31",
-    "google-auth>=2.23",
 ]
 
 [project.optional-dependencies]
-# S3 への画像アップロード (LINE の画像メッセージには公開 HTTPS URL が必要)
-s3 = ["boto3>=1.28"]
-# モデル学習・ONNX エクスポート (PC / GPU マシンで使う。ラズパイには入れない)
+# モデル学習・ONNX エクスポート (PC / GPU マシンで使う)
 training = ["ultralytics>=8.1", "onnx>=1.15", "onnxslim>=0.1"]
 # YOLO-World (文字でクラスを指定) を ONNX 化するとき用。training と合わせて入れる
 world = ["poopcam[training]", "open_clip_torch>=2.24"]
-# スマホモード (古いスマホをカメラにする) の検出サーバー
-server = ["fastapi>=0.110", "uvicorn[standard]>=0.27", "python-multipart>=0.0.9"]
 # 開発・テスト用。onnx は training/strip_onnx_metadata.py のテストに要る (ultralytics は入れない)
-dev = ["pytest>=8.0", "ruff>=0.5", "httpx>=0.27", "pyyaml>=6.0", "onnx>=1.15", "poopcam[server]"]
-# picamera2 は pip ではなく apt (python3-picamera2) で入れる。scripts/install_on_pi.sh 参照
-
-[project.scripts]
-poopcam = "poopcam.main:cli"
-poopcam-server = "poopcam.server:cli"
+dev = ["pytest>=8.0", "ruff>=0.5", "pyyaml>=6.0", "onnx>=1.15"]
 
 [build-system]
 requires = ["hatchling"]

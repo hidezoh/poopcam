@@ -28,7 +28,8 @@ def load_jsonc(path: Path):
 
 
 def test_headers():
-    """_headers は、crossOriginIsolated (COOP / COEP) と、MIME の推測・リファラーを止めるヘッダーを付ける。
+    """_headers は、crossOriginIsolated (COOP / COEP) と、MIME の推測・リファラーを止める
+    ヘッダーを付ける。
 
     Cache-Control は付けない (Cloudflare の既定 public, max-age=0, must-revalidate に任せる)。
     """

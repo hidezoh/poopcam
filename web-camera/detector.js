@@ -189,7 +189,7 @@ export function postprocess(data, numClasses, numAnchors, lb, frameW, frameH, op
 }
 
 /**
- * 連続検出 + クールダウンで「知らせるか」を決める (pipeline.py の NotificationGate と同じ考え方)。
+ * 連続検出 + クールダウンで「知らせるか」を決める (以前の Python 版の NotificationGate と同じ考え方)。
  * update() に今回見つかったラベルを渡すと、知らせるラベルが返る。時刻 (秒) は clock() から取るが、
  * 録画のコマのように、判定する時刻が今ではないときは update() に渡す。
  */

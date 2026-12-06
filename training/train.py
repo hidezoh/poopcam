@@ -1,6 +1,6 @@
 """YOLOv8 のファインチューニング (フン検出モデルの学習)。
 
-ラズパイではなく、GPU のある PC / Apple Silicon の Mac / Google Colab で実行する。
+スマホではなく、GPU のある PC / Apple Silicon の Mac / Google Colab で実行する。
     pip install -e ".[training]"
     python training/train.py --data training/dataset/data.yaml --epochs 100
 
@@ -9,7 +9,7 @@ Roboflow Universe から「YOLOv8」形式で書き出した zip を展開した
     python training/train.py --data training/dataset/dog-poop/data.yaml
 
 学習結果は training/runs/<name>/weights/best.pt に出力される。
-続けて training/export_onnx.py で ONNX に変換し、ラズパイへコピーする。
+続けて training/export_onnx.py で ONNX に変換する (公開は docs/publish-model.md)。
 """
 
 from __future__ import annotations
@@ -179,7 +179,7 @@ def main() -> None:
     p.add_argument("--model", default="yolov8n.pt", help="ベースの学習済みモデル")
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--imgsz", type=int, default=640,
-                   help="学習画像サイズ。ラズパイで 320 推論するなら 320 で学習してもよい")
+                   help="学習画像サイズ。320 で推論するなら 320 で学習してもよい")
     p.add_argument("--batch", type=int, default=16)
     p.add_argument("--device", default=None, help="0 (GPU), cpu, mps など。省略で自動")
     p.add_argument("--name", default="poop")
