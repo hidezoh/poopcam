@@ -1,13 +1,10 @@
-// ブラウザの中だけでフンを検出する (サーバー不要)。
+// ブラウザの中だけでフンを検出する (映像はスマホの外に出さない)。
 // ONNX Runtime Web で poop.onnx を動かす。WebGPU が使えれば GPU、なければ WebAssembly (CPU)。
 // 前処理 (letterbox)・後処理 (しきい値・NMS)・タイル分割 (tile_windows・TiledDetector) は
 // src/poopcam/detector.py と同じ手順。変えたら tests/web/make_parity_fixture.py で固定データを作り直す。
 //
 // 準備: python scripts/prepare_web.py で web-camera/vendor/ に ONNX Runtime Web とモデルを置く。
-// モデルは vendor/model.json の url が指す (版ごとに URL が変わる。#40)。poopcam-server が配るときは、
-// サーバーが今使っているモデルを指す。
-
-import { authHeaders } from "./relay.js";
+// モデルは vendor/model.json の url が指す (版ごとに URL が変わる。#40)。
 
 export const INPUT_SIZE = 640;
 
@@ -235,15 +232,6 @@ export class ModelMissingError extends Error {
   }
 }
 
-/** モデルを取るのにトークンが要る (サーバーが、一覧ファイルにない手元のモデルを使っている) ときのエラー。 */
-export class ModelTokenError extends Error {
-  constructor(url, hasToken) {
-    super(`${url} が 401 (${hasToken ? "トークンが違います" : "トークンが要ります"})`);
-    this.name = "ModelTokenError";
-    this.hasToken = hasToken;
-  }
-}
-
 /** 解放した検出器で検出しようとした (新しい版に差し替えた直後など)。新しい検出器でやり直す。 */
 export class DetectorReleasedError extends Error {
   constructor() {
@@ -254,7 +242,7 @@ export class DetectorReleasedError extends Error {
 
 /**
  * モデルの情報 (model.json: クラス名・知らせる対象・名前・版・SHA-256・モデルの場所) を読む。
- * 版が変わったことに気づけるように、毎回サーバーに取りに行く (cache: "no-store")。
+ * 版が変わったことに気づけるように、毎回取りに行く (cache: "no-store")。
  * ない (404)・JSON でない (静的ホスティングが、ないファイルの代わりに HTML を返した) ときは ModelMissingError。
  * 通信できないときなどは、そのままのエラー。
  */
@@ -283,7 +271,7 @@ export function modelUrl(info, infoUrl, base = globalThis.location?.href) {
 
 /**
  * 同じモデルか (版が変わっていないか) を見分ける鍵。SHA-256・場所・知らせる対象が同じなら同じとみなす
- * (サーバーの TARGET_CLASSES を変えたときも、作り直す)。
+ * (知らせる対象を変えたときも、作り直す)。
  */
 export const modelKey = (info) =>
   JSON.stringify([info?.sha256 ?? null, info?.url ?? null, info?.target_classes ?? null]);
@@ -298,13 +286,10 @@ export async function sha256Hex(bytes) {
 
 /**
  * model.json が指すモデルを取得し、SHA-256 が model.json と同じかを確かめる (組み合わせがずれていたら使わない)。
- * サーバーの手元のモデル (api/ の下) を取るときだけ、トークンを Authorization ヘッダーで送る。
  */
-export async function fetchModel(info, infoUrl, { token = "", fetchImpl = globalThis.fetch, base } = {}) {
+export async function fetchModel(info, infoUrl, { fetchImpl = globalThis.fetch, base } = {}) {
   const url = modelUrl(info, infoUrl, base);
-  const headers = /\/api\//.test(url.pathname) ? authHeaders(token) : {};
-  const res = await fetchImpl(url.href, { headers });
-  if (res.status === 401) throw new ModelTokenError(url.pathname, Boolean(token));
+  const res = await fetchImpl(url.href);
   if (res.status === 404) throw new ModelMissingError(url.pathname, 404);
   if (!res.ok) throw new Error(`モデルを取得できません (${res.status}): ${url.pathname}`);
   const bytes = new Uint8Array(await res.arrayBuffer());
@@ -338,11 +323,10 @@ export class BrowserDetector {
    * @param {object} o
    * @param {string} o.infoUrl  model.json の場所 (クラス名・知らせる対象・版・モデルの場所。fetchModelInfo)
    * @param {object} [o.info]   読み込み済みの model.json (新しい版に気づいたとき。なければ infoUrl から読む)
-   * @param {string} [o.token]  サーバーの手元のモデル (api/ の下) を取るときのトークン
    * @param {"auto"|"wasm"|"webgpu"} o.backend
    * @param {(text: string) => void} o.onStatus 読み込みの進み具合を知らせる
    */
-  static async create({ infoUrl, info = null, token = "", backend = "auto", onStatus = () => {} }) {
+  static async create({ infoUrl, info = null, backend = "auto", onStatus = () => {} }) {
     onStatus("モデルの設定を読み込み中…");
     info ??= await fetchModelInfo(infoUrl);
 
@@ -354,7 +338,7 @@ export class BrowserDetector {
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
     onStatus("モデルをダウンロード中…");
-    const bytes = await fetchModel(info, infoUrl, { token });
+    const bytes = await fetchModel(info, infoUrl);
 
     onStatus("モデルを準備中…");
     let session;
@@ -414,7 +398,7 @@ export class BrowserDetector {
 
   /**
    * 1 回試しに推論する (失敗したら例外)。入力の大きさが固定のモデル (例: 320) などは、セッションは作れても、
-   * 推論のときに初めて失敗する。新しい版に差し替える前に確かめる (サーバーの model_update.try_inference と同じ)。
+   * 推論のときに初めて失敗する。新しい版に差し替える前に確かめる。
    */
   async check(source = blankImage()) {
     await this.detect(source, source.width, source.height);
@@ -433,7 +417,7 @@ export class BrowserDetector {
 
   /**
    * 4K など大きな画像の中の小さなフンは、全体を 640px に縮めると小さくなりすぎて見つからないので、
-   * タイルに分けて、元の解像度に近い大きさでモデルに渡す (サーバーの TiledDetector と同じ)。
+   * タイルに分けて、元の解像度に近い大きさでモデルに渡す (src/poopcam/detector.py の TiledDetector と同じ)。
    * 推論はタイルの数 (full なら + 1) だけ行う。結果の grid は、画面にタイルの境目を描くのに使う。
    */
   async _detect(source, sw, sh, { cols = 1, rows = 1, overlap = 0.2, full = false } = {}) {

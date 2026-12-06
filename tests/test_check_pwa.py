@@ -134,7 +134,6 @@ def remote_routes(**override):
         "sw.js": FakeResponse(200, SW, GOOD_HEADERS),
         check_pwa.WASM: FakeResponse(200, b"", {**GOOD_HEADERS,
                                                  "content-type": "application/wasm"}),
-        "api/health": FakeResponse(404, b"", GOOD_HEADERS),
     }
     routes.update(override)
     return routes
@@ -200,7 +199,6 @@ def test_remote_all_ok(exp):
     session = FakeSiteSession(remote_routes())
     ok, problems = check_pwa.check_site(check_pwa.UrlSite(SECRET_URL + "/", session), exp)
     assert problems == []
-    assert "/api/health は 404" in ok
     # 公開版では _headers は配信されない (取りに行かない)
     assert "_headers" not in session.calls
 
@@ -210,7 +208,6 @@ def test_remote_all_ok(exp):
      "Cross-Origin-Embedder-Policy"),
     ({check_pwa.WASM: FakeResponse(200, b"", {"content-type": "application/octet-stream"})},
      "application/wasm のはず"),
-    ({"api/health": FakeResponse(200, b"{}")}, "/api/health が 200"),
     ({"vendor/model.json": FakeResponse(200, model_json(version=2))}, "version 2"),
     ({"sw.js": FakeResponse(200, b"old")}, "前の版のまま"),
 ])

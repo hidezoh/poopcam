@@ -149,7 +149,7 @@ test("sw: エラーの応答はキャッシュに入れない。api/ はブラ�
   assert.deepEqual(await sw.cached(), []);
   let responded = false;
   sw.dispatch({
-    request: new Request(`${SCOPE}api/model/local-0123456789abcdef.onnx`),
+    request: new Request(`${SCOPE}api/example`),
     respondWith() { responded = true; },
     waitUntil() {},
   });

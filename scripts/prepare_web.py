@@ -15,8 +15,7 @@
   を書き出す (ブラウザは ONNX のメタデータを読めず、版も見分けられないため。
   書式は docs/publish-model.md)。
 - vendor/ は 30MB を超えるので Git には入れない (.gitignore 済み)。
-  静的ホスティングに載せる前に実行する。poopcam-server は、vendor/ のうち ONNX Runtime Web (ort/)
-  だけを使い、モデルはサーバーが使っているものを配る (vendor/ のモデルは配らない)。
+  静的ホスティングに載せる前に実行する。
 - 手元のモデル (--model) は、手元で静的に配って試すためのもの。公開用のフォルダ
   (deploy/cloudflare/build-site.sh) には入れられない (家の映像から作ったモデルを公開しないため)。
 """
@@ -251,8 +250,7 @@ def main(argv: list[str] | None = None) -> None:
           f"対象 {info['target_classes']}")
     if info["source"] == "local":
         print("  手元のモデルは、手元で静的に配って試すためのものです。公開用のフォルダ "
-              "(deploy/cloudflare/build-site.sh) には入れられず、poopcam-server も配りません "
-              "(サーバーは、サーバーが使っているモデルを配ります)")
+              "(deploy/cloudflare/build-site.sh) には入れられません")
 
 
 if __name__ == "__main__":
