@@ -1,7 +1,7 @@
 # poopcam — エージェント向けの決まり
 
 カメラ (ラズパイ・IP カメラ・古いスマホ) で犬のフンを検出し、LINE / FCM でスマホに通知する Python アプリ。
-Claude Code (`CLAUDE.md` から読み込む) と Codex (PR のレビュー) で共通の決まり。毎回読み込まれるので、短く保つ。
+Claude Code (`CLAUDE.md` から読み込む) と Codex (持ち主が頼んだときの PR のレビュー) で共通の決まり。毎回読み込まれるので、短く保つ。
 
 **主役は、古いスマホのペットカメラ (PWA のブラウザ内検出。家のサーバーなし)** (2026-12-03〜、`docs/decisions.md` の 35)。
 ラズパイモード・IP カメラ (Tapo)・`poopcam-server`・LINE / FCM は残して凍結する (動くように保ち、不具合の修正だけ)。
@@ -83,16 +83,20 @@ Python と Node の準備・版は `.github/actions/` にまとめてある。
 - 不具合は、直す前のコードで再現してから直し、直したあとと比べる。ブラウザは Playwright で確かめる (カメラは canvas の映像で代用)。
 - PR は `main` に対して作り、`main` へ直接 push しない。前の PR の上に作るときは下書きにし、前の PR のマージ直後に
   ベースを `main` に替える (積んだ PR の修正が `main` に入らなかったことがある)。
-- PR を出したら、Codex のレビュー (PR を開くと自動。push 後は `@codex review` とコメントして頼む) を見張る。指摘は、
-  再現 → 修正 → 指摘ごとに返信 → `@codex review`。未対応の指摘があるうちは「マージできる」と言わない
-  (GitHub の MERGEABLE は、衝突がないことしか表さない)。
+- PR を出したら、CI を見張る。**Codex の自動レビューは止めた** (2026-12-05)。持ち主が `@codex review` と
+  頼んだときだけ Codex の指摘が来る (エージェントからは頼まない)。指摘は、再現 → 修正 → 指摘ごとに返信。
+  未対応の指摘があるうちは「マージできる」と言わない (GitHub の MERGEABLE は、衝突がないことしか表さない)。
 - 複数のファイルにまたがるリファクタリングは、先に計画 (どのファイルを、どの順で変えるか、各段階で何を確かめるか、
   戻し方) を出して、承認を得てから着手する。Claude Code では `/refactor-plan` で作る (出典は `NOTICE.md`)。
   既存のテスト (`pytest`・`node --test tests/web/*.test.mjs`) が通ることを、各段階で確かめる。
 - 次にやることは GitHub の Issue に、決めたことの理由と計測の記録は `docs/decisions.md` に書く。ここには書かない。
+- **自律的な開発 (autodev)**: GitHub Actions の `autodev-*.yml` で、Claude が計画 (Issue) → 実装 (PR) →
+  指摘への対応を回す。動かすのも (手動のみ)、マージも持ち主。指示は `.github/autodev/`、仕組みは `docs/autodev.md`。
+  Claude は `.github/workflows/` と `.github/autodev/` を変えない。
 
 ## 参照
 
 - 決めたことと理由・計測の記録: `docs/decisions.md`。次にやること: GitHub の Issue
 - 学習・追加学習・評価: `training/README.md`。モデルの公開: `docs/publish-model.md`
+- 自律的な開発 (計画 → 実装 → 対応を回す GitHub Actions): `docs/autodev.md`
 - 競合調査: `docs/competitors.md`。Cloudflare での公開: `docs/deploy-cloudflare.md`。検出サーバーを置く場所 (クラウドの候補): `docs/hosting.md`
