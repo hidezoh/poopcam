@@ -110,8 +110,9 @@ class Config:
         return cls(
             repo=repo,
             owner=env.get("AUTODEV_OWNER") or repo.split("/", 1)[0],
-            bots=_names(env.get("AUTODEV_BOTS", "claude[bot]")),
-            reviewers=_names(env.get("AUTODEV_REVIEWERS", "chatgpt-codex-connector[bot]")),
+            # 空でも既定を使う (Actions は、置いていない Variables を空の文字列で渡す)
+            bots=_names(env.get("AUTODEV_BOTS") or "claude[bot]"),
+            reviewers=_names(env.get("AUTODEV_REVIEWERS") or "chatgpt-codex-connector[bot]"),
             max_ready=_int(env, "AUTODEV_MAX_READY", 3),
             max_open_issues=_int(env, "AUTODEV_MAX_OPEN_ISSUES", 8),
             max_open_prs=_int(env, "AUTODEV_MAX_OPEN_PRS", 2),

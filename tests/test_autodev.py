@@ -48,6 +48,17 @@ def test_config_from_env_defaults():
     assert (cfg.max_ready, cfg.max_open_issues, cfg.max_open_prs, cfg.max_followups) == (3, 8, 2, 6)
 
 
+def test_config_empty_variables_use_defaults():
+    # Actions は、置いていない Variables を空の文字列で渡す。空なら既定にする
+    cfg = autodev.Config.from_env({
+        "GITHUB_REPOSITORY": REPO, "AUTODEV_OWNER": "", "AUTODEV_BOTS": "",
+        "AUTODEV_REVIEWERS": "",
+    })
+    assert cfg.owner == OWNER
+    assert cfg.bots == {BOT}
+    assert cfg.reviewers == {CODEX}
+
+
 def test_config_from_env_overrides():
     cfg = autodev.Config.from_env({
         "GITHUB_REPOSITORY": REPO, "AUTODEV_OWNER": "me", "AUTODEV_BOTS": "a[bot], b[bot]",
