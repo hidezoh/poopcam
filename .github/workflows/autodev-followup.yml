@@ -1,0 +1,123 @@
+# Claude が、autodev の PR に来た指摘・CI の失敗・main との衝突に対応する (対応)。仕組みと設定は docs/autodev.md。
+# - 手動 (workflow_dispatch。PR の番号を指定できる) だけで動く。Actions の時間を使わないよう、定期の実行は
+#   しない。
+# - 対応することがない (持ち主・Codex の新しい書き込みも、失敗も、衝突もない) ときは、Claude を呼ばない。
+#   Codex の自動レビューは止めた (持ち主が @codex review と頼んだときだけ、Codex の指摘が来る)
+#   (scripts/autodev.py followup-target)。1 つの PR で対応する回数には上限がある (AUTODEV_MAX_FOLLOWUPS、既定 6)。
+# - マージ・承認はしない (持ち主がする)。
+# Claude の gh は、Claude の GitHub App (か AUTODEV_GH_TOKEN) のトークンを使う (push で CI が動くように)。
+name: autodev 対応
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 対応する PR の番号 (空なら、対応が要る PR を選ぶ)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autodev-followup
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AUTODEV_OWNER: ${{ vars.AUTODEV_OWNER }}
+  AUTODEV_BOTS: ${{ vars.AUTODEV_BOTS }}
+  AUTODEV_REVIEWERS: ${{ vars.AUTODEV_REVIEWERS }}
+  AUTODEV_MAX_FOLLOWUPS: ${{ vars.AUTODEV_MAX_FOLLOWUPS }}
+
+jobs:
+  pick:
+    name: autodev 対応が要る PR を選ぶ
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+    outputs:
+      pr: ${{ steps.pick.outputs.pr }}
+      branch: ${{ steps.branch.outputs.branch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/python
+        with:
+          install: requests
+      - id: pick
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_PR: ${{ inputs.pr }}
+        run: |
+          if [ -n "$INPUT_PR" ]; then
+            if ! [[ "$INPUT_PR" =~ ^[0-9]+$ ]]; then
+              echo "::error::PR の番号は数字で指定してください"
+              exit 1
+            fi
+            echo "pr=$INPUT_PR" >> "$GITHUB_OUTPUT"
+          else
+            python scripts/autodev.py followup-target
+          fi
+      - id: branch
+        if: steps.pick.outputs.pr != ''
+        name: PR のブランチを確かめる (このリポジトリの autodev/ のブランチだけ)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pick.outputs.pr }}
+        run: |
+          read -r head repo < <(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
+            --json headRefName,headRepository,headRepositoryOwner \
+            --jq '"\(.headRefName) \(.headRepositoryOwner.login)/\(.headRepository.name)"')
+          if [ "$repo" != "$GITHUB_REPOSITORY" ] || [[ "$head" != autodev/* ]]; then
+            echo "::error::PR #$PR は、このリポジトリの autodev/ のブランチではありません"
+            exit 1
+          fi
+          echo "branch=$head" >> "$GITHUB_OUTPUT"
+
+  followup:
+    name: autodev 指摘・失敗・衝突に対応する
+    needs: pick
+    if: needs.pick.outputs.pr != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: read # CI の失敗の記録を読む
+      id-token: write # Claude の GitHub App のトークンを受け取る
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pick.outputs.branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/python
+      - uses: ./.github/actions/node
+      - uses: anthropics/claude-code-action@v1 # TODO: コミットの SHA で固定する (docs/autodev.md)
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # 空なら Claude の GitHub App のトークンを使う (docs/autodev.md の「GitHub のトークン」)
+          github_token: ${{ secrets.AUTODEV_GH_TOKEN }}
+          additional_permissions: |
+            actions: read
+          prompt: |
+            `.github/autodev/followup.md` を読み、その手順で PR に対応してください。
+            REPO: ${{ github.repository }}
+            PR: ${{ needs.pick.outputs.pr }}
+            OWNER: ${{ vars.AUTODEV_OWNER || github.repository_owner }}
+            REVIEWERS: ${{ vars.AUTODEV_REVIEWERS || 'chatgpt-codex-connector[bot]' }}
+          claude_args: |
+            --max-turns 150
+            --allowedTools "Read,Glob,Grep,Edit,MultiEdit,Write,TodoWrite,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git switch:*),Bash(git checkout:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git push:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ needs.pick.outputs.pr }}/comments:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(ruff:*),Bash(node:*),Bash(python:*),Bash(python3:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(grep:*),Bash(find:*),Bash(mkdir:*)"
+            --disallowedTools "Bash(git push --force:*),Bash(git push -f:*),Bash(git push origin main:*),Bash(gh pr merge:*),Bash(gh pr review:*),Bash(gh pr close:*)"
