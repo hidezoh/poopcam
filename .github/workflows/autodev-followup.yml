@@ -69,6 +69,7 @@ jobs:
           fi
       - id: branch
         if: steps.pick.outputs.pr != ''
+        # ブランチ名は、Claude に許す push のコマンドに埋め込む。`,` や `)` で規則を足されないよう、文字を絞る
         name: PR のブランチを確かめる (このリポジトリの autodev/ のブランチだけ)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,8 +78,9 @@ jobs:
           read -r head repo < <(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
             --json headRefName,headRepository,headRepositoryOwner \
             --jq '"\(.headRefName) \(.headRepositoryOwner.login)/\(.headRepository.name)"')
-          if [ "$repo" != "$GITHUB_REPOSITORY" ] || [[ "$head" != autodev/* ]]; then
-            echo "::error::PR #$PR は、このリポジトリの autodev/ のブランチではありません"
+          safe='^autodev/[A-Za-z0-9._/-]+$'
+          if [ "$repo" != "$GITHUB_REPOSITORY" ] || ! [[ "$head" =~ $safe ]]; then
+            echo "::error::PR #$PR は、このリポジトリの autodev/ のブランチではありません (名前は英数字と ._/- だけ)"
             exit 1
           fi
           echo "branch=$head" >> "$GITHUB_OUTPUT"
@@ -103,7 +105,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/python
       - uses: ./.github/actions/node
-      - uses: anthropics/claude-code-action@v1 # TODO: コミットの SHA で固定する (docs/autodev.md)
+      # PR のブランチの指示とスクリプトは、main より古いことがある (コメントを読む手順が変わる前など)。
+      # ワークフローの版から、作業フォルダの外に写して使わせる (PR にコミットされないように)
+      - name: 指示とスクリプトを、ワークフローの版から写す
+        run: |
+          mkdir -p "$RUNNER_TEMP/autodev"
+          git show "$GITHUB_SHA:.github/autodev/followup.md" > "$RUNNER_TEMP/autodev/followup.md"
+          git show "$GITHUB_SHA:scripts/autodev.py" > "$RUNNER_TEMP/autodev/autodev.py"
+      - uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -113,11 +122,14 @@ jobs:
             actions: read
           prompt: |
             `.github/autodev/followup.md` を読み、その手順で PR に対応してください。
+            ワークフローの版を ${{ runner.temp }}/autodev/followup.md に写してあるので、そちらを読みます
+            (PR のブランチのものは古いことがあります)。
             REPO: ${{ github.repository }}
+            TOOLS: ${{ runner.temp }}/autodev/autodev.py
             PR: ${{ needs.pick.outputs.pr }}
             OWNER: ${{ vars.AUTODEV_OWNER || github.repository_owner }}
             REVIEWERS: ${{ vars.AUTODEV_REVIEWERS || 'chatgpt-codex-connector[bot]' }}
           claude_args: |
             --max-turns 150
-            --allowedTools "Read,Glob,Grep,Edit,MultiEdit,Write,TodoWrite,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git switch:*),Bash(git checkout:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git push:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ needs.pick.outputs.pr }}/comments:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(ruff:*),Bash(node:*),Bash(python:*),Bash(python3:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(grep:*),Bash(find:*),Bash(mkdir:*)"
-            --disallowedTools "Bash(git push --force:*),Bash(git push -f:*),Bash(git push origin main:*),Bash(gh pr merge:*),Bash(gh pr review:*),Bash(gh pr close:*)"
+            --allowedTools "Read,Glob,Grep,Edit,MultiEdit,Write,TodoWrite,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git switch:*),Bash(git checkout:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git push origin ${{ needs.pick.outputs.branch }}),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(node --test:*),Bash(python ${{ runner.temp }}/autodev/autodev.py comments ${{ needs.pick.outputs.pr }}),Bash(python ${{ runner.temp }}/autodev/autodev.py reply ${{ needs.pick.outputs.pr }} *),Bash(python tests/web/make_parity_fixture.py:*),Bash(ruff check:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(grep:*),Bash(mkdir:*)"
+            --disallowedTools "Bash(git push *--force*),Bash(git push -f*),Bash(git push * -f*),Bash(git push *+*),Bash(git push origin main:*),Bash(git push * main),Bash(git push *:main*),Bash(git push *refs/heads/main*),Bash(git push *--all*),Bash(git push *--mirror*),Bash(gh pr view *comments*),Bash(gh pr view *-c*),Bash(gh pr view *eviews*),Bash(gh issue view *comments*),Bash(gh issue view *-c*),Bash(gh pr merge:*),Bash(gh pr review:*),Bash(gh pr close:*)"

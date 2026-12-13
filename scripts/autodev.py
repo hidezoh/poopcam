@@ -8,9 +8,13 @@ GitHub Actions の autodev-*.yml が、Claude を呼ぶ前に動かす。Claude 
     python scripts/autodev.py plan-needed       # 計画 (Issue を立てる) を動かすか
     python scripts/autodev.py next-issue        # 次に実装する Issue の番号 (なければ空)
     python scripts/autodev.py followup-target   # 指摘・CI の失敗・衝突に対応する PR の番号
+    python scripts/autodev.py comments 12       # Issue・PR の、信じる書き手の書き込みだけを出す
+    python scripts/autodev.py reply 12 34 r.md  # PR #12 の行へのコメント 34 に、r.md で返信する
 
 結果は標準出力と、GitHub Actions の出力 ($GITHUB_OUTPUT) に `名前=値` で書く (なければ値は空)。
-理由は標準エラーに書く。
+理由は標準エラーに書く。`comments` と `reply` は、Claude を呼んだ後に Claude が動かす
+(`comments` は、Claude が読むための文章を標準出力に書く。`reply` は、何でも呼べる `gh api` を
+Claude に許さずに、行へのコメントに返信させるためのもの)。
 
 信じる入力を絞る (公開リポジトリなので、誰でも Issue やコメントを書ける):
 - Issue は、持ち主 (`AUTODEV_OWNER`) か Claude (`AUTODEV_BOTS`) が立てたものだけを扱う。
@@ -18,6 +22,8 @@ GitHub Actions の autodev-*.yml が、Claude を呼ぶ前に動かす。Claude 
   (ラベルは、書き込みの権限がある人しか付けられない)。
 - PR への対応のきっかけにするのは、持ち主と、持ち主が頼んだときの Codex (`AUTODEV_REVIEWERS`)
   の書き込みだけ。
+- Claude に読ませるコメントも、持ち主・Claude・`AUTODEV_REVIEWERS` のものだけ (`comments`)。
+  ほかの人のコメントに書いた指示で、Claude を動かされないため。
 
 設定 (環境変数。リポジトリの Variables から渡す):
 - AUTODEV_MAX_READY (既定 3): 実装を待つ Issue がこの数より少ないときだけ、計画を動かす
@@ -110,8 +116,9 @@ class Config:
         return cls(
             repo=repo,
             owner=env.get("AUTODEV_OWNER") or repo.split("/", 1)[0],
-            bots=_names(env.get("AUTODEV_BOTS", "claude[bot]")),
-            reviewers=_names(env.get("AUTODEV_REVIEWERS", "chatgpt-codex-connector[bot]")),
+            # 空でも既定を使う (Actions は、置いていない Variables を空の文字列で渡す)
+            bots=_names(env.get("AUTODEV_BOTS") or "claude[bot]"),
+            reviewers=_names(env.get("AUTODEV_REVIEWERS") or "chatgpt-codex-connector[bot]"),
             max_ready=_int(env, "AUTODEV_MAX_READY", 3),
             max_open_issues=_int(env, "AUTODEV_MAX_OPEN_ISSUES", 8),
             max_open_prs=_int(env, "AUTODEV_MAX_OPEN_PRS", 2),
@@ -121,6 +128,12 @@ class Config:
 
 def _names(value: str) -> frozenset[str]:
     return frozenset(n.strip() for n in value.split(",") if n.strip())
+
+
+def _positive(raw: str) -> int:
+    if not raw.isdigit() or int(raw) <= 0:
+        raise argparse.ArgumentTypeError(f"1 以上の整数で書いてください (今は {raw!r})")
+    return int(raw)
 
 
 def _int(env: Mapping[str, str], key: str, default: int) -> int:
@@ -353,6 +366,81 @@ def pr_state(gh: GitHub, item: Mapping[str, Any]) -> PrState | None:
     )
 
 
+KIND_ISSUE_COMMENT = "会話のコメント"
+KIND_REVIEW_COMMENT = "行へのコメント"
+KIND_REVIEW = "レビュー"
+
+
+@dataclass(frozen=True)
+class Comment:
+    kind: str
+    id: int
+    who: str
+    at: str  # ISO 8601 (UTC)
+    body: str
+    where: str = ""  # 行へのコメントの「ファイル:行」と返信先、レビューの状態
+
+
+def trusted_comments(gh: GitHub, num: int, cfg: Config) -> tuple[list[Comment], int]:
+    """Issue・PR の書き込みのうち、信じる書き手のものを古い順に返す。
+
+    信じる書き手は `AUTODEV_OWNER`・`AUTODEV_BOTS`・`AUTODEV_REVIEWERS`。
+
+    2 つ目の値は、出さなかった (信じない書き手の) 書き込みの数。書き手は名前で見分ける
+    (`<!-- autodev -->` の印は、誰でも本文に書けるので使わない)。
+    """
+    trusted = cfg.trusted_authors | cfg.trusted_reviewers
+    found: list[Comment] = []
+    for c in gh.get_all(f"issues/{num}/comments"):
+        found.append(Comment(KIND_ISSUE_COMMENT, c["id"], author(c), c["created_at"],
+                             c.get("body") or ""))
+    if is_pr(gh.get(f"issues/{num}")):
+        for c in gh.get_all(f"pulls/{num}/comments"):
+            line = c.get("line") or c.get("original_line") or ""
+            where = f"{c.get('path', '')}:{line}"
+            if c.get("in_reply_to_id"):
+                where += f" (返信先 id={c['in_reply_to_id']})"
+            found.append(Comment(KIND_REVIEW_COMMENT, c["id"], author(c), c["created_at"],
+                                 c.get("body") or "", where))
+        for r in gh.get_all(f"pulls/{num}/reviews"):
+            # 本文のない COMMENTED は、行へのコメントの入れ物なので出さない
+            if r.get("submitted_at") and (r.get("body") or r.get("state") != "COMMENTED"):
+                found.append(Comment(KIND_REVIEW, r["id"], author(r), r["submitted_at"],
+                                     r.get("body") or "", r.get("state") or ""))
+    kept = sorted((c for c in found if c.who in trusted), key=lambda c: c.at)
+    return kept, len(found) - len(kept)
+
+
+def format_comments(num: int, comments: list[Comment], skipped: int, cfg: Config) -> str:
+    names = ", ".join(sorted(cfg.trusted_authors | cfg.trusted_reviewers))
+    lines = [f"#{num} の書き込み (信じる書き手: {names})"]
+    if not comments:
+        lines.append("(なし)")
+    for c in comments:
+        head = f"--- {c.kind} id={c.id} {c.who} {c.at}"
+        lines.append(f"{head} {c.where}" if c.where else head)
+        lines.append(c.body.rstrip() or "(本文なし)")
+    if skipped:
+        lines.append(f"--- 信じない書き手の書き込み {skipped} 件は出していません。")
+    return "\n".join(lines) + "\n"
+
+
+# GitHub のコメントの本文の上限 (65,536 文字) より少し小さく
+MAX_REPLY_CHARS = 60_000
+
+
+def reply_to_review_comment(gh: GitHub, pr: int, comment_id: int, body: str) -> Any:
+    """PR の行へのコメントに返信する。本文に `<!-- autodev -->` がなければ最後に足す。"""
+    body = body.strip()
+    if not body:
+        raise SystemExit("返信の本文が空です")
+    if MARK not in body:
+        body += f"\n\n{MARK}"
+    if len(body) > MAX_REPLY_CHARS:
+        raise SystemExit(f"返信の本文が長すぎます ({len(body)} 文字。上限 {MAX_REPLY_CHARS})")
+    return gh.post(f"pulls/{pr}/comments/{comment_id}/replies", {"body": body})
+
+
 def ensure_labels(gh: GitHub) -> list[str]:
     have = {lb["name"] for lb in gh.get_all("labels")}
     made = []
@@ -379,14 +467,31 @@ def write_outputs(values: Mapping[str, str], env: Mapping[str, str]) -> None:
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
          session: requests.Session | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command",
-                   choices=["ensure-labels", "plan-needed", "next-issue", "followup-target"])
+    sub = p.add_subparsers(dest="command", required=True)
+    for name in ("ensure-labels", "plan-needed", "next-issue", "followup-target"):
+        sub.add_parser(name)
+    c = sub.add_parser("comments", help="信じる書き手の書き込みだけを出す")
+    c.add_argument("number", type=_positive, help="Issue・PR の番号")
+    r = sub.add_parser("reply", help="PR の行へのコメントに返信する")
+    r.add_argument("pr", type=_positive, help="PR の番号")
+    r.add_argument("comment_id", type=_positive, help="返信する行へのコメントの id")
+    r.add_argument("body_file", help="返信の本文を書いたファイル")
     args = p.parse_args(argv)
     env = os.environ if env is None else env
     cfg = Config.from_env(env)
     gh = GitHub(cfg.repo, env.get("GITHUB_TOKEN", ""),
                 api_url=env.get("GITHUB_API_URL", "https://api.github.com"), session=session)
 
+    if args.command == "comments":
+        comments, skipped = trusted_comments(gh, args.number, cfg)
+        sys.stdout.write(format_comments(args.number, comments, skipped, cfg))
+        return 0
+    if args.command == "reply":
+        with open(args.body_file, encoding="utf-8") as f:
+            body = f.read()
+        made = reply_to_review_comment(gh, args.pr, args.comment_id, body)
+        print(f"返信しました: {made.get('html_url', '')}")
+        return 0
     if args.command == "ensure-labels":
         made = ensure_labels(gh)
         print("作ったラベル: " + ("、".join(made) if made else "なし"), file=sys.stderr)
