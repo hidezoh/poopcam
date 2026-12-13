@@ -69,6 +69,7 @@ jobs:
           fi
       - id: branch
         if: steps.pick.outputs.pr != ''
+        # ブランチ名は、Claude に許す push のコマンドに埋め込む。`,` や `)` で規則を足されないよう、文字を絞る
         name: PR のブランチを確かめる (このリポジトリの autodev/ のブランチだけ)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,8 +78,9 @@ jobs:
           read -r head repo < <(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
             --json headRefName,headRepository,headRepositoryOwner \
             --jq '"\(.headRefName) \(.headRepositoryOwner.login)/\(.headRepository.name)"')
-          if [ "$repo" != "$GITHUB_REPOSITORY" ] || [[ "$head" != autodev/* ]]; then
-            echo "::error::PR #$PR は、このリポジトリの autodev/ のブランチではありません"
+          safe='^autodev/[A-Za-z0-9._/-]+$'
+          if [ "$repo" != "$GITHUB_REPOSITORY" ] || ! [[ "$head" =~ $safe ]]; then
+            echo "::error::PR #$PR は、このリポジトリの autodev/ のブランチではありません (名前は英数字と ._/- だけ)"
             exit 1
           fi
           echo "branch=$head" >> "$GITHUB_OUTPUT"
@@ -119,5 +121,5 @@ jobs:
             REVIEWERS: ${{ vars.AUTODEV_REVIEWERS || 'chatgpt-codex-connector[bot]' }}
           claude_args: |
             --max-turns 150
-            --allowedTools "Read,Glob,Grep,Edit,MultiEdit,Write,TodoWrite,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git switch:*),Bash(git checkout:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git push origin autodev/*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(node --test:*),Bash(python scripts/autodev.py comments:*),Bash(python scripts/autodev.py reply ${{ needs.pick.outputs.pr }} *),Bash(ruff check:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(grep:*),Bash(mkdir:*)"
+            --allowedTools "Read,Glob,Grep,Edit,MultiEdit,Write,TodoWrite,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git switch:*),Bash(git checkout:*),Bash(git add:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(git commit:*),Bash(git fetch:*),Bash(git merge:*),Bash(git branch:*),Bash(git rev-parse:*),Bash(git push origin ${{ needs.pick.outputs.branch }}),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr edit:*),Bash(gh pr checks:*),Bash(gh issue view:*),Bash(gh run list:*),Bash(gh run view:*),Bash(pytest:*),Bash(python -m pytest:*),Bash(node --test:*),Bash(python scripts/autodev.py comments:*),Bash(python scripts/autodev.py reply ${{ needs.pick.outputs.pr }} *),Bash(ruff check:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(grep:*),Bash(mkdir:*)"
             --disallowedTools "Bash(git push *--force*),Bash(git push -f*),Bash(git push * -f*),Bash(git push *+*),Bash(git push origin main:*),Bash(git push * main),Bash(git push *:main*),Bash(git push *refs/heads/main*),Bash(git push *--all*),Bash(git push *--mirror*),Bash(gh pr view *comments*),Bash(gh pr view *-c*),Bash(gh pr view *eviews*),Bash(gh issue view *comments*),Bash(gh issue view *-c*),Bash(gh pr merge:*),Bash(gh pr review:*),Bash(gh pr close:*)"

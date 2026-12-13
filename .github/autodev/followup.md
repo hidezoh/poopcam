@@ -39,7 +39,7 @@ Codex の自動レビューは止めています。**`@codex review` は書き�
    - **持ち主の依頼**: PR の範囲なら対応する。範囲を超えるものは、別の Issue にすると返信する。
 4. 確かめる: `ruff check .`・`pytest`・`node --test tests/web/*.test.mjs` がすべて通ること。
 5. 目的ごとにコミットし (`種別: 要約 (#Issue の番号)`)、`git push origin <PR のブランチ>` する
-   (push できるのは `autodev/` のブランチだけです)。
+   (push できるのは、この PR のブランチだけです。ほかの引数は付けません)。
 6. 最後に、今回の対応のまとめを 1 つ `gh pr comment` する。最後の 2 行は次のとおり:
 
    ```

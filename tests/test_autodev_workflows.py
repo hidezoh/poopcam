@@ -114,6 +114,7 @@ def tools(path, flag):
     text = text.replace("${{ github.repository }}", "o/r")
     text = text.replace("${{ needs.pick.outputs.pr }}", "12")
     text = text.replace("${{ needs.pick.outputs.issue }}", "12")
+    text = text.replace("${{ needs.pick.outputs.branch }}", "autodev/issue-12")
     found = re.findall(rf'--{flag} "([^"]*)"', text)
     assert len(found) <= 1
     return found[0].split(",") if found else []
@@ -182,14 +183,18 @@ def test_implement_pushes_only_its_branch():
         assert not allowed(path, command), command
 
 
-def test_followup_pushes_only_autodev_branches_and_replies_by_script():
+def test_followup_pushes_only_its_branch_and_replies_by_script():
     path = workflow("autodev-followup.yml")
-    assert allowed(path, "git push origin autodev/issue-12-fix-camera")
+    assert allowed(path, "git push origin autodev/issue-12")
     assert allowed(path, "python scripts/autodev.py reply 12 34 reply.md")
     for command in (
         "git push origin feature/x",
-        "git push origin autodev/x main",
-        "git push origin autodev/x HEAD:main",
+        "git push origin autodev/other",
+        "git push origin autodev/issue-12 main",
+        "git push origin autodev/issue-12 HEAD:refs/tags/v1",
+        "git push origin autodev/issue-12 :feature",
+        "git push origin autodev/issue-12 --delete autodev/other",
+        "git push origin autodev/issue-12 --tags",
         "python scripts/autodev.py reply 13 34 reply.md",
         "python scripts/autodev.py reply 123 34 reply.md",
         "gh api repos/o/r/pulls/12/comments/34/replies -F body=@reply.md",
@@ -237,3 +242,11 @@ def test_prompts_read_comments_through_filter(name):
     for line in text.splitlines():
         if "--comments" in line:
             assert "使いません" in line or "使わない" in line, line
+
+
+def test_followup_branch_name_is_checked_before_use():
+    # ブランチ名を許すコマンドの一覧に埋め込むので、`,`・`)`・空白などを含む名前を断る
+    data = load(workflow("autodev-followup.yml"))
+    step = next(s for s in data["jobs"]["pick"]["steps"] if s.get("id") == "branch")
+    assert "safe='^autodev/[A-Za-z0-9._/-]+$'" in step["run"]
+    assert '[[ "$head" =~ $safe ]]' in step["run"]

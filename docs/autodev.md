@@ -110,7 +110,7 @@ gh workflow run autodev-followup.yml -f pr=      # 対応 (番号を入れると
   読みますが、そこから立てた Issue には `autodev:needs-human` を付け、持ち主が読んでから実装に回します。
 - **マージ・承認・`main` への push・force push をさせない。** Claude に許すコマンドの一覧 (`--allowedTools`) に
   入れず、禁じる一覧 (`--disallowedTools`) にも入れます (`HEAD:main`・`+` の付いた push・後ろに付けた `--force`・
-  `--all`・`--mirror` も)。push できるのは、実装では `autodev/issue-<番号>` だけ、対応では `autodev/` のブランチだけです。
+  `--all`・`--mirror` も)。push できるのは、実装では `autodev/issue-<番号>`、対応ではその PR のブランチの 1 つだけです (ほかの引数は付けられません)。
   `gh api` は許さず、行へのコメントへの返信は `python scripts/autodev.py reply <PR> <id> <ファイル>` で書かせます
   (対応している PR だけ)。
 - **何でも動かせるコマンドを許さない。** `python`・`node`・`find` などを丸ごとは許さず、テスト・lint・決まった
