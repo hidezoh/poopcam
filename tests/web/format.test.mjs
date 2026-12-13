@@ -9,7 +9,7 @@ import {
   alertText, backendName, boxLabel, detailRows, displayLabel, fileVideoStateText, finishText, formatTime, foundText,
   frameErrorText, frameText, idleText, imageResultText, isVideoFile, labelText, modelCheckText, modelLineText, modelText,
   placeHintText,
-  placeholderText, reconnectingText, relayUnavailableText, resultText, silencedText, sourceHintText, stopAlarmText,
+  placeholderText, preparingText, reconnectingText, relayUnavailableText, resultText, silencedText, sourceHintText, stopAlarmText,
   targetsText, tileText, watchingText,
 } from "../../web-camera/format.js";
 
@@ -227,14 +227,19 @@ test("resultText: 見つけた数と、確かめた時刻 (動き続けている
   assert.equal(resultText([], { fileVideo: true, videoTime: 72.4 }), "見つかっていません (動画の 1:12 に確認)");
 });
 
-test("どこで見張っているか: 場所ごとの文 (LINE に届くかも分かる)", () => {
+test("どこで見張っているか: 場所ごとの文 (サーバーがあるときは、LINE に届くかも分かる)", () => {
   assert.equal(watchingText("server"), "🖥 サーバーで見張っています。サーバーの設定に応じて、LINE などにも知らせます");
-  assert.equal(watchingText("phone"), "📱 このスマホの中で見張っています。音とバイブで知らせます (LINE には送りません)");
+  // サーバーのない公開版でも出るので、LINE には触れない
+  assert.equal(watchingText("phone"), "📱 このスマホの中で見張っています。見つけたら、音とバイブで知らせます");
   assert.equal(watchingText("fallback"), "📱 サーバーにつながらず、このスマホの中で見張っています。LINE には送りません");
   assert.equal(reconnectingText(8), "🖥 サーバーにつなぎ直しています (8 秒後)。この間は見張っていません");
   assert.equal(idleText("server"), "停止中。開始すると、サーバーで見張ります");
-  assert.equal(idleText("phone"), "停止中。開始すると、このスマホの中で見張ります (LINE には送りません)");
+  assert.equal(idleText("phone"), "停止中。開始すると、このスマホの中で見張ります");
   assert.equal(idleText("fallback"), "停止中。サーバーにつながりません。開始すると、このスマホの中で見張ります");
+  // AI を読み込み終えたら、すぐ見張れることを出す (このスマホのときだけ)
+  assert.equal(idleText("phone", true), "停止中。準備ができています。開始すると、このスマホの中で見張ります");
+  assert.equal(idleText("server", true), idleText("server"));
+  assert.equal(idleText("relay", true), idleText("relay"));
   assert.equal(placeHintText("server"), "");
   assert.match(placeHintText("phone"), /サーバーがないため/);
   assert.match(placeHintText("fallback"), /サーバーにつながらないため/);
@@ -276,10 +281,23 @@ test("sourceHintText: 選べない理由は、選んでいるときと、トー�
   for (const status of ["ok", null, "none", "noserver", "down"]) assert.equal(sourceHintText(status, "camera"), "");
 });
 
+const MB = 1024 * 1024;
+
+test("AI の準備: ダウンロードの進み具合を % と MB で出す。終わったら仕上げ中、全体が分からなければ読んだ量", () => {
+  assert.equal(preparingText(), PREPARING_TEXT); // 進み具合が届く前 (初回の大きさの目安を出す)
+  assert.equal(preparingText({ loaded: 0, total: null }), PREPARING_TEXT);
+  assert.equal(preparingText({ loaded: 12 * MB, total: 34 * MB }), "📱 このスマホで使う AI を準備しています 35% (12 / 34MB)");
+  assert.equal(preparingText({ loaded: 34 * MB - 1, total: 34 * MB }), "📱 このスマホで使う AI を準備しています 99% (34 / 34MB)");
+  assert.equal(preparingText({ loaded: 34 * MB, total: 34 * MB }), "📱 このスマホで使う AI を準備しています (仕上げています)");
+  assert.equal(preparingText({ loaded: 5 * MB, total: null }), "📱 このスマホで使う AI を準備しています (5MB 読み込みました)");
+});
+
 test("状態の文は、専門用語を使わず、幅 360px の画面で 2 行に収まる長さ", () => {
   const texts = [
     watchingText("server"), watchingText("phone"), watchingText("fallback"), reconnectingText(30),
     idleText("server"), idleText("phone"), idleText("fallback"), CONNECTING_TEXT, PREPARING_TEXT,
+    idleText("phone", true), preparingText({ loaded: 12 * MB, total: 34 * MB }), preparingText({ loaded: 34 * MB, total: 34 * MB }),
+    preparingText({ loaded: 120 * MB }),
     SERVER_LOST_TEXT, TOKEN_NEEDED_TEXT, MODEL_MISSING_TEXT,
     watchingText("relay"), idleText("relay"), RELAY_CHECKING_TEXT, TOKEN_WRONG_TEXT,
     ...["starting", "stale", "none", "token", "decode", "lost"].map(frameErrorText),

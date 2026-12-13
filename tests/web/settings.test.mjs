@@ -85,6 +85,14 @@ test("「詳しく」を開いているかを覚える (true のときだけ開�
   assert.equal(load(undefined).s.showDetails, false);
 });
 
+test("サーバーのページかを覚える (true / false のときだけ。分からなければ null)", () => {
+  assert.equal(DEFAULTS.serverPage, null);
+  assert.equal(load({ serverPage: true }).s.serverPage, true);
+  assert.equal(load({ serverPage: false }).s.serverPage, false);
+  assert.equal(load({ serverPage: "yes" }).s.serverPage, null);
+  assert.equal(load({ cameraId: "x" }).s.serverPage, null); // 以前の版で保存した設定
+});
+
 test("壊れた保存・読めない localStorage (プライベートモードなど) は既定値", () => {
   const broken = fakeStorage({ [STORAGE_KEY]: "{not json" });
   const { location, history } = fakeUrl();
@@ -132,10 +140,11 @@ test("設定の画面の入力から、保存する設定を作る", () => {
   };
   assert.deepEqual(settingsFromForm(form(base)), {
     cameraId: "garden", interval: 2, source: "server", place: "phone", transport: "http", backend: "wasm",
-    tiles: "4x2", maxSide: 1920, facing: "user", sound: "siren", token: "tok", showDetails: false,
+    tiles: "4x2", maxSide: 1920, facing: "user", sound: "siren", token: "tok", showDetails: false, serverPage: null,
   });
-  // 設定の画面にない値 (「詳しく」を開いているか) は、今の設定から引き継ぐ
+  // 設定の画面にない値 (「詳しく」を開いているか・サーバーのページか) は、今の設定から引き継ぐ
   assert.equal(settingsFromForm(form(base), { ...DEFAULTS, showDetails: true }).showDetails, true);
+  assert.equal(settingsFromForm(form(base), { ...DEFAULTS, serverPage: false }).serverPage, false);
   // 空のカメラ名・送信間隔、1 未満の間隔、選べない値
   const odd = settingsFromForm(form({
     ...base, cameraId: "  ", interval: "", source: "x", place: "x", transport: "browser", tiles: "9x9", maxSide: "auto",

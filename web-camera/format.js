@@ -118,15 +118,18 @@ export function watchingText(place) {
   if (place === "server") return "🖥 サーバーで見張っています。サーバーの設定に応じて、LINE などにも知らせます";
   if (place === "fallback") return "📱 サーバーにつながらず、このスマホの中で見張っています。LINE には送りません";
   if (place === "relay") return "📷 サーバーのカメラの映像を、このスマホの中で見張っています。LINE には送りません";
-  return "📱 このスマホの中で見張っています。音とバイブで知らせます (LINE には送りません)";
+  return "📱 このスマホの中で見張っています。見つけたら、音とバイブで知らせます";
 }
 
-/** 止まっているときの状態。開始したら、どこで見張るかを出す。 */
-export function idleText(place) {
+/**
+ * 止まっているときの状態。開始したら、どこで見張るかを出す。ready: このスマホで使う AI を読み込み終えた
+ * (開始してすぐ見張れる)。サーバーのない「このスマホ」のときだけ出す (ほかの場所の文は、足すと 2 行に収まらない)。
+ */
+export function idleText(place, ready = false) {
   if (place === "server") return "停止中。開始すると、サーバーで見張ります";
   if (place === "fallback") return "停止中。サーバーにつながりません。開始すると、このスマホの中で見張ります";
   if (place === "relay") return "停止中。開始すると、サーバーのカメラの映像を、このスマホの中で見張ります";
-  return "停止中。開始すると、このスマホの中で見張ります (LINE には送りません)";
+  return `停止中。${ready ? "準備ができています。" : ""}開始すると、このスマホの中で見張ります`;
 }
 
 /** 映像の欄に、監視を始める前に出す案内。 */
@@ -141,6 +144,20 @@ export const reconnectingText = (sec) => `🖥 サーバーにつなぎ直して
 
 // モデル (約 12MB) と ONNX Runtime Web (WebAssembly 約 11MB、WebGPU 約 22MB) を読み込む
 export const PREPARING_TEXT = "📱 このスマホで使う AI を準備しています (初回は 25〜35MB ほどダウンロードします)";
+
+const MB = 1024 * 1024;
+
+/**
+ * このスマホで使う AI を準備している間の状態。loaded・total は、ダウンロードの進み具合 (バイト数。
+ * total は分からなければ null)。読み終えたあとも、モデルの準備 (数秒) が終わるまでこの欄を出す。
+ * 2 回目からは、ブラウザに残っているものを使うので、すぐ 100% になる。
+ */
+export function preparingText({ loaded = 0, total = null } = {}) {
+  const head = "📱 このスマホで使う AI を準備しています";
+  if (!total) return loaded ? `${head} (${Math.round(loaded / MB)}MB 読み込みました)` : PREPARING_TEXT;
+  if (loaded >= total) return `${head} (仕上げています)`;
+  return `${head} ${Math.floor((loaded / total) * 100)}% (${Math.round(loaded / MB)} / ${Math.round(total / MB)}MB)`;
+}
 
 export const SERVER_LOST_TEXT = "サーバーにつながりません";
 export const TOKEN_NEEDED_TEXT = "設定の「アクセストークン」を入れてください";

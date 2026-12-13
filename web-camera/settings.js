@@ -6,8 +6,11 @@ import { ALERT_SOUNDS } from "./sounds.js";
 export const STORAGE_KEY = "poop-camera-settings";
 export const DEFAULTS = {
   cameraId: "phone", interval: 3, source: "camera", place: "server", transport: "ws", backend: "auto", tiles: "4x2",
-  maxSide: "auto", facing: "environment", sound: "zundamon", token: "", showDetails: false,
+  maxSide: "auto", facing: "environment", sound: "zundamon", token: "", showDetails: false, serverPage: null,
 };
+// serverPage: このページが家のサーバー (poopcam-server) から配られているか (true / false。分からなければ null)。
+// 設定の画面ではなく、app.js が api/health の答えから決めて覚える。サーバーのないページ (公開版) では、
+// 設定の画面のサーバーの項目 (映像・見張る場所・アクセストークンなど) を出さない
 // 映像: このスマホのカメラ / サーバーにつないだカメラ (Tapo など。#44)。
 // サーバーにつないだカメラは、サーバーから 1 コマずつ受け取り、このスマホの中で検出する (見張る場所は使わない)
 export const SOURCES = ["camera", "server"];
@@ -67,6 +70,7 @@ export function loadSettings({ storage, location = globalThis.location, history 
   s.source = parseSource(s.source);
   s.transport = parseTransport(s.transport);
   s.showDetails = s.showDetails === true; // 状態の欄の「詳しく」を開いているか
+  s.serverPage = typeof s.serverPage === "boolean" ? s.serverPage : null;
   // https://example.com/#token=xxx&camera=garden で開いたら保存して URL から消す。
   // # 以降 (フラグメント) はサーバーに送られないので、アクセスログにトークンが残らない
   const params = new URLSearchParams(location.hash.slice(1));
@@ -88,7 +92,8 @@ export function saveSettings(s, storage) {
 
 /**
  * 設定の画面の入力 (form.elements) から、保存する設定を作る。
- * 設定の画面にない値 (「詳しく」を開いているか) は、今の設定 current から引き継ぐ。
+ * 設定の画面にない値 (「詳しく」を開いているか・サーバーのページか) は、今の設定 current から引き継ぐ。
+ * 隠して使えなくしたサーバーの項目 (disabled) も、値は読める (前に保存した値か既定値のまま)。
  */
 export function settingsFromForm(f, current = DEFAULTS) {
   return {

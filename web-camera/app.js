@@ -11,17 +11,21 @@
 //   検出の間隔ごとに 1 コマ受け取り (api/frame。relay.js)、このスマホの中で検出する (LINE / FCM には送らない)
 // - このスマホの中で検出するモデルは、監視を始めるときと 1 時間ごとに vendor/model.json を取り直し、版が
 //   変わっていたら、裏で新しい版を準備して、次の推論の前に差し替える (#40)。状態の欄に「使っている AI」を出す
+// - このスマホの中で検出するときは、開いたらすぐ AI を読み込み始め、進み具合 (%) を状態の欄に出す
+//   (「監視を開始」を押してから待たないように。データセーバーなら押すまで読まない)
+// - 設定の画面の家のサーバーの項目 (.server-only) は、サーバーから開いたときだけ出す (サーバーのない公開版では隠す)
 
 import { Alarm, RINGING, SILENCED, clearSecFor, targetLabels } from "./alarm.js";
 import {
   BrowserDetector, DetectorReleasedError, Gate, ModelMissingError, ModelTokenError, fetchModelInfo, modelKey,
 } from "./detector.js";
 import {
-  CONNECTING_TEXT, MODEL_MISSING_NOTE, MODEL_MISSING_TEXT, MODEL_TOKEN_NOTE, PREPARING_TEXT, RELAY_CHECKING_TEXT,
+  CONNECTING_TEXT, MODEL_MISSING_NOTE, MODEL_MISSING_TEXT, MODEL_TOKEN_NOTE, RELAY_CHECKING_TEXT,
   SERVER_LOST_TEXT, TOKEN_NEEDED_TEXT, TOKEN_WRONG_TEXT,
   alertText, backendName, boxLabel, detailRows, fileVideoStateText, finishText, foundText, frameErrorText, idleText,
-  imageResultText, isVideoFile, modelCheckText, modelLineText, placeHintText, placeholderText, reconnectingText,
-  relayUnavailableText, resultText, silencedText, sourceHintText, stopAlarmText, targetsText, tileText, watchingText,
+  imageResultText, isVideoFile, modelCheckText, modelLineText, placeHintText, placeholderText, preparingText,
+  reconnectingText, relayUnavailableText, resultText, silencedText, sourceHintText, stopAlarmText, targetsText,
+  tileText, watchingText,
 } from "./format.js";
 import {
   boxToScreen, captureLongSide, labelPosition, nextCaptureSide, overlayTransform, scaledSize, tileSeams,
@@ -79,6 +83,7 @@ let serverless = false;   // 検出サーバーがない (静的ホスティン�
 let serverDown = false;
 let detectorPromise = null;
 let detectorReady = false; // 検出器を読み込み終えた (「AI を準備しています」を出さない)
+let loadProgress = {};     // 検出器を読み込んでいる間の、ダウンロードの進み具合 ({ loaded, total }。format.js の preparingText)
 let detectorGen = 0;       // 検出器を捨てるたびに増やす (準備している途中の新しい版も使わない)
 let nextDetector = null;   // 裏で準備した新しい版の検出器。次の推論の前 (getDetector) に差し替える
 let modelCheck = null;     // 新しい版を確かめている間の Promise (同時に 2 つ確かめない)
@@ -123,13 +128,22 @@ function getDetector() {
   if (nextDetector && !fileVideo) swapDetector();
   if (detectorPromise) return detectorPromise;
   const gen = detectorGen;
+  loadProgress = {};
   const pending = BrowserDetector.create({
     infoUrl: MODEL_INFO_URL,
     token: settings.token,
     backend: settings.backend,
     onStatus: (t) => {
       diag.loading = t;
-      setState(PREPARING_TEXT, "busy");
+      setState(preparingText(loadProgress), "busy");
+    },
+    // ダウンロードの進み具合 (状態の欄に、何 % 読み込んだかを出す)
+    onProgress: (loaded, total) => {
+      if (gen !== detectorGen) return;
+      loadProgress = { loaded, total };
+      const text = preparingText(loadProgress);
+      // 文が変わったときだけ書き直す (読むたびに呼ばれる)
+      if (text !== $("state").textContent) setState(text, "busy");
     },
   }).then((det) => {
     if (gen === detectorGen) {
@@ -271,14 +285,12 @@ async function checkServerModel() {
 }
 
 /**
- * 検出サーバーがあるかを確かめて serverless・serverDown を決める (読み込み時と、監視・画像の検出を始めるたび)。
- * 一度つながらなかっただけで、そのあとずっとブラウザ内の検出 (LINE / FCM に通知しない) に
- * ならないように、毎回確かめ直す。
- * api/health が 404 か HTML (静的ホスティング。公開版は 404) ならサーバーのないページ、それ以外 (応答がない・5xx。
- * Cloudflare Tunnel の先のサーバーが止まっていると 502 / 530) なら、サーバーにつながらないとみなす。
- * 戻り値: { health } サーバーあり / { model } サーバーなし・モデルあり / { error } どちらもない
+ * api/health を取って、検出サーバーがあるかを確かめる。あれば /api/health の中身を返す (なければ null)。
+ * サーバーのページか (settings.serverPage) も、はっきり分かったとき (応答があった・404 か HTML) に覚える。
+ * つながらない (応答がない・5xx) ときは、覚えている答えを使う: サーバーのないページ (公開版) をオフラインで
+ * 開いたときに、「サーバーにつながりません」としない。
  */
-async function probeServer() {
+async function checkServer() {
   let down = null; // つながらない理由 (null はサーバーのないページ)
   try {
     const res = await fetch("api/health", { cache: "no-store" });
@@ -289,14 +301,52 @@ async function probeServer() {
       serverTargets = new Set(health.target_classes ?? []);
       serverModel = health.model ?? null;
       diag.server = "つながっています";
-      return { health };
+      rememberServerPage(true);
+      return health;
     }
     if (res.status !== 404) down = `api/health が ${res.status}`;
   } catch (e) {
     if (!(e instanceof SyntaxError)) down = `api/health: ${e.message}`;
   }
-  serverDown = down !== null;
+  if (down === null) rememberServerPage(false);
+  serverDown = down !== null && settings.serverPage !== false;
   diag.server = down ? `つながりません (${down})` : "なし (api/health が 404 か HTML。静的ホスティング)";
+  return null;
+}
+
+/** サーバーのページかを覚えて (settings.serverPage)、設定の画面のサーバーの項目を出す・隠す。 */
+function rememberServerPage(yes) {
+  if (settings.serverPage === yes) return;
+  settings = { ...settings, serverPage: yes };
+  saveSettings(settings);
+  showServerSettings();
+}
+
+/**
+ * 設定の画面の、家のサーバー (poopcam-server) の項目 (.server-only。映像・見張る場所・アクセストークン・
+ * カメラ名・サーバーとの通信・送信画像の長辺) は、サーバーのページでだけ出す。サーバーのないページ (公開版) では
+ * 隠して使えなくする (fieldset を disabled にすると、中の入力は保存のときの確かめからも外れる)。
+ */
+function showServerSettings() {
+  const on = settings.serverPage === true;
+  for (const el of document.querySelectorAll(".server-only")) {
+    el.hidden = !on;
+    if ("disabled" in el) el.disabled = !on;
+  }
+}
+showServerSettings();
+
+/**
+ * 検出サーバーがあるかを確かめて serverless・serverDown を決める (読み込み時と、監視・画像の検出を始めるたび)。
+ * 一度つながらなかっただけで、そのあとずっとブラウザ内の検出 (LINE / FCM に通知しない) に
+ * ならないように、毎回確かめ直す。
+ * api/health が 404 か HTML (静的ホスティング。公開版は 404) ならサーバーのないページ、それ以外 (応答がない・5xx。
+ * Cloudflare Tunnel の先のサーバーが止まっていると 502 / 530) なら、サーバーにつながらないとみなす。
+ * 戻り値: { health } サーバーあり / { model } サーバーなし・モデルあり / { error } どちらもない
+ */
+async function probeServer() {
+  const health = await checkServer();
+  if (health) return { health };
   try {
     const model = await loadModelInfo();
     serverless = true;
@@ -394,7 +444,8 @@ $("settingsBtn").addEventListener("click", () => {
   }
   showSourceState();
   settingsDialog.showModal();
-  checkCameras(); // サーバーにつないだカメラがあるかを確かめ直す (分かったら選べるようにする)
+  // サーバーにつないだカメラがあるかを確かめ直す (分かったら選べるようにする)。サーバーのないページでは確かめない
+  if (settings.serverPage !== false) checkCameras();
 });
 
 /** 「見張る場所」で「サーバー」を選んでいても、サーバーがなくてこのスマホの中で見張るときは、そう書き添える。 */
@@ -938,7 +989,7 @@ async function startRelay(cancelled) {
   requestWakeLock();
   newAlarm();
   // 最初の 1 コマは、サーバーがカメラにつなぐまで待つ (つないだ直後は 503 で、次の間隔で取り直す)
-  setState(detectorReady ? frameErrorText("starting") : PREPARING_TEXT, "busy");
+  setState(detectorReady ? frameErrorText("starting") : preparingText(loadProgress), "busy");
   if (detectorReady) checkModel(); // 前に読み込んだモデルなら、新しい版がないか確かめる
   tick();
 }
@@ -1208,7 +1259,7 @@ async function start() {
   newAlarm();
   if (useBrowser()) {
     // 初回は、モデルと ONNX Runtime Web の読み込みがある (読み込んだあとは、最初の結果で「見張っています」になる)
-    setState(detectorReady ? watchingText(place()) : PREPARING_TEXT, "busy");
+    setState(detectorReady ? watchingText(place()) : preparingText(loadProgress), "busy");
     if (detectorReady) checkModel(); // 前に読み込んだモデルなら、新しい版がないか確かめる
   } else if (settings.transport === "ws") {
     setState(CONNECTING_TEXT, "busy");
@@ -1248,7 +1299,9 @@ async function stop() {
   toggleBtn.textContent = "監視を開始";
   showTargets();
   $("placeholder").textContent = placeholderText(settings.source);
-  setState(idleText(watchPlace()));
+  setState(idleText(watchPlace(), detectorReady));
+  // AI を読み込んでいる途中で止めたら、読み込みは続け、終わったら「準備ができています」にする
+  if (!detectorReady && detectorPromise) preloadDetector(startId);
 }
 
 toggleBtn.addEventListener("click", () => (running || starting ? stop() : start()));
@@ -1272,7 +1325,9 @@ async function showIdle() {
   }
   let found;
   if (settings.place === "phone") {
-    // このスマホで見張る設定なら、サーバーは要らない
+    // このスマホで見張る設定なら、サーバーは要らない。サーバーのページかが分からない (以前の版で「このスマホ」を
+    // 選んだ) ときだけ、確かめておく (分からないままだと、設定の画面に「見張る場所」が出ず、サーバーに戻せない)
+    if (settings.serverPage === null) checkServer();
     try {
       found = { model: await loadModelInfo() };
     } catch (e) {
@@ -1289,7 +1344,8 @@ async function showIdle() {
     else setState(idleText("server"));
   } else if (model) {
     showTargets(model);
-    setState(idleText(place()));
+    setState(idleText(place(), detectorReady));
+    preloadDetector(id);
   } else if (settings.place === "server" && serverDown) {
     diag.error = error.message;
     if (error instanceof ModelMissingError) diag.note = MODEL_MISSING_NOTE;
@@ -1318,10 +1374,31 @@ async function showIdleRelay(id) {
     setState(relayUnavailableText(check.status), "error");
   } else if (model) {
     showTargets(model);
-    setState(idleText("relay"));
+    setState(idleText("relay", detectorReady));
+    preloadDetector(id);
   } else {
     showError(error); // モデルがない
   }
+}
+
+/**
+ * 監視を始める前に、このスマホで使う AI (ONNX Runtime Web とモデル。初回は 25〜35MB) を読み込んでおく
+ * (止まっているときの表示を出したあと)。「監視を開始」を押してから、ダウンロードを待たなくてよいように。
+ * 読み込んでいる間は、状態の欄に進み具合を出す (getDetector)。データセーバー (Save-Data) をオンにしている
+ * 端末では、押すまで読み込まない。id は showIdle を始めたときの startId (待つ間に何かを始めたら、表示を変えない)。
+ */
+async function preloadDetector(id) {
+  if (detectorReady || navigator.connection?.saveData) return;
+  const gen = detectorGen;
+  // 待つ間に監視・画像の検出を始めた、実行環境を変えて読み込み直している (そちらが表示する)
+  const idle = () => id === startId && gen === detectorGen && !running && !starting;
+  try {
+    await getDetector();
+  } catch (e) {
+    if (idle()) showError(e); // 読み込みは、次の操作 (監視を開始など) でやり直す
+    return;
+  }
+  if (idle()) setState(idleText(watchPlace(), true));
 }
 
 showIdle();

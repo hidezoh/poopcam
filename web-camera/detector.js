@@ -226,6 +226,22 @@ export class Gate {
 // ---------- ブラウザでの推論 ----------
 
 const ORT_DIR = new URL("vendor/ort/", import.meta.url).href;
+// 実行環境ごとの ONNX Runtime Web と、それが読み込む WebAssembly (scripts/prepare_web.py が置く)
+const ORT_FILES = {
+  wasm: { module: "./vendor/ort/ort.wasm.min.mjs", wasm: "ort-wasm-simd-threaded.wasm" }, // 約 11MB
+  webgpu: { module: "./vendor/ort/ort.webgpu.min.mjs", wasm: "ort-wasm-simd-threaded.jsep.wasm" }, // 約 22MB
+};
+// WebAssembly を読み込み終えた実行環境 (2 回目からは、ONNX Runtime が読み込んだものを使うので取得しない)
+const wasmLoaded = new Set();
+
+/** ONNX Runtime Web の WebAssembly を取得する (読んだ量は onProgress に知らせる)。 */
+async function fetchWasm(kind, onProgress, fetchImpl = globalThis.fetch) {
+  const url = new URL(ORT_FILES[kind].wasm, ORT_DIR);
+  const res = await fetchImpl(url.href);
+  if (res.status === 404) throw new ModelMissingError(url.pathname, 404);
+  if (!res.ok) throw new Error(`ONNX Runtime を取得できません (${res.status}): ${url.pathname}`);
+  return readBytes(res, onProgress);
+}
 
 /** モデル (vendor/model.json とモデル) が置かれていない (scripts/prepare_web.py を実行していない) ときのエラー。 */
 export class ModelMissingError extends Error {
@@ -297,17 +313,66 @@ export async function sha256Hex(bytes) {
 }
 
 /**
+ * 応答の本文をバイト列にする。読んだ量を onProgress(読んだバイト数, 全体のバイト数) で知らせる
+ * (全体が分からないときは null。読み終えたら、全体を読んだ量にして 1 回知らせる)。
+ * 圧縮して送られた (Content-Encoding がある) ときの Content-Length は、読む量 (展開したあと) と違うので使わない。
+ * 本文を少しずつ読めない古いブラウザでは、まとめて読む。
+ */
+export async function readBytes(res, onProgress = () => {}) {
+  const length = Number(res.headers.get("Content-Length"));
+  const total = !res.headers.get("Content-Encoding") && length > 0 ? length : null;
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    onProgress(bytes.length, bytes.length);
+    return bytes;
+  }
+  onProgress(0, total);
+  // 全体が分かれば、その大きさで 1 回だけ確保する (12〜22MB を、読みながら何度も写し直さない)
+  let buf = new Uint8Array(total ?? 1 << 20);
+  let loaded = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (loaded + value.length > buf.length) { // 全体が分からない・Content-Length より多い
+      const grown = new Uint8Array(Math.max(buf.length * 2, loaded + value.length));
+      grown.set(buf.subarray(0, loaded));
+      buf = grown;
+    }
+    buf.set(value, loaded);
+    loaded += value.length;
+    onProgress(loaded, total);
+  }
+  onProgress(loaded, loaded);
+  return loaded === buf.length ? buf : buf.slice(0, loaded);
+}
+
+/**
+ * いくつかの取得の進み具合を、1 つにまとめて onProgress(読んだバイト数, 全体のバイト数) で知らせる。
+ * 戻り値は、取得ごとに readBytes に渡す n 個の関数。全体は、どの取得も全体が分かってから出す (それまでは null)。
+ */
+export function progressParts(n, onProgress = () => {}) {
+  const parts = Array.from({ length: n }, () => ({ loaded: 0, total: null, started: false }));
+  return parts.map((part) => (loaded, total) => {
+    Object.assign(part, { loaded, total, started: true });
+    const sum = (key) => parts.reduce((s, p) => s + p[key], 0);
+    onProgress(sum("loaded"), parts.every((p) => p.started && p.total !== null) ? sum("total") : null);
+  });
+}
+
+/**
  * model.json が指すモデルを取得し、SHA-256 が model.json と同じかを確かめる (組み合わせがずれていたら使わない)。
  * サーバーの手元のモデル (api/ の下) を取るときだけ、トークンを Authorization ヘッダーで送る。
+ * 読んだ量は onProgress に知らせる (readBytes)。
  */
-export async function fetchModel(info, infoUrl, { token = "", fetchImpl = globalThis.fetch, base } = {}) {
+export async function fetchModel(info, infoUrl, { token = "", fetchImpl = globalThis.fetch, base, onProgress } = {}) {
   const url = modelUrl(info, infoUrl, base);
   const headers = /\/api\//.test(url.pathname) ? authHeaders(token) : {};
   const res = await fetchImpl(url.href, { headers });
   if (res.status === 401) throw new ModelTokenError(url.pathname, Boolean(token));
   if (res.status === 404) throw new ModelMissingError(url.pathname, 404);
   if (!res.ok) throw new Error(`モデルを取得できません (${res.status}): ${url.pathname}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  const bytes = await readBytes(res, onProgress);
   if (info?.sha256) {
     const got = await sha256Hex(bytes);
     if (got !== null && got !== info.sha256) {
@@ -340,21 +405,31 @@ export class BrowserDetector {
    * @param {object} [o.info]   読み込み済みの model.json (新しい版に気づいたとき。なければ infoUrl から読む)
    * @param {string} [o.token]  サーバーの手元のモデル (api/ の下) を取るときのトークン
    * @param {"auto"|"wasm"|"webgpu"} o.backend
-   * @param {(text: string) => void} o.onStatus 読み込みの進み具合を知らせる
+   * @param {(text: string) => void} o.onStatus 読み込みの段階を知らせる
+   * @param {(loaded: number, total: number|null) => void} [o.onProgress] ダウンロードの進み具合 (バイト数) を知らせる
    */
-  static async create({ infoUrl, info = null, token = "", backend = "auto", onStatus = () => {} }) {
+  static async create({ infoUrl, info = null, token = "", backend = "auto", onStatus = () => {}, onProgress }) {
     onStatus("モデルの設定を読み込み中…");
     info ??= await fetchModelInfo(infoUrl);
 
     const kind = await pickBackend(backend);
-    onStatus(`ONNX Runtime (${kind === "webgpu" ? "WebGPU" : "WebAssembly"}) を読み込み中…`);
-    const ort = await import(kind === "webgpu" ? "./vendor/ort/ort.webgpu.min.mjs" : "./vendor/ort/ort.wasm.min.mjs");
+    const runtime = `ONNX Runtime (${kind === "webgpu" ? "WebGPU" : "WebAssembly"})`;
+    onStatus(`${runtime} を読み込み中…`);
+    const ort = await import(ORT_FILES[kind].module);
     ort.env.wasm.wasmPaths = ORT_DIR;
     // スレッドを使うには crossOriginIsolated が必要。使えない環境では 1 スレッドで動かす
     ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
-    onStatus("モデルをダウンロード中…");
-    const bytes = await fetchModel(info, infoUrl, { token });
+    // ONNX Runtime の WebAssembly (11〜22MB) とモデル (約 12MB) は、同時に取得する。WebAssembly は、
+    // ONNX Runtime に任せると取得の進み具合が分からないので、ここで取得して渡す (env.wasm.wasmBinary)
+    const needWasm = !wasmLoaded.has(kind);
+    onStatus(needWasm ? `${runtime} とモデルをダウンロード中…` : "モデルをダウンロード中…");
+    const [modelProgress, wasmProgress] = progressParts(needWasm ? 2 : 1, onProgress);
+    const [bytes, wasm] = await Promise.all([
+      fetchModel(info, infoUrl, { token, onProgress: modelProgress }),
+      needWasm ? fetchWasm(kind, wasmProgress) : null,
+    ]);
+    if (wasm) ort.env.wasm.wasmBinary = wasm;
 
     onStatus("モデルを準備中…");
     let session;
@@ -369,6 +444,9 @@ export class BrowserDetector {
       used = "wasm"; // WebGPU で作れなければ WebAssembly に切り替える
       session = await ort.InferenceSession.create(bytes, { executionProviders: ["wasm"] });
     }
+    // 読み込み終えた WebAssembly は ONNX Runtime が持っている。渡したバイト列は手放す (11〜22MB)
+    wasmLoaded.add(kind);
+    delete ort.env.wasm.wasmBinary;
     return new BrowserDetector(ort, session, info, used);
   }
 
