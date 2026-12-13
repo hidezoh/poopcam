@@ -113,6 +113,9 @@ gh workflow run autodev-followup.yml -f pr=      # 対応 (番号を入れると
   `--all`・`--mirror` も)。push できるのは、実装では `autodev/issue-<番号>`、対応ではその PR のブランチの 1 つだけです (ほかの引数は付けられません)。
   `gh api` は許さず、行へのコメントへの返信は `python scripts/autodev.py reply <PR> <id> <ファイル>` で書かせます
   (対応している PR だけ)。
+- **対応では、指示 (`followup.md`) と `scripts/autodev.py` を、ワークフローの版から写して使う。** 対応は PR の
+  ブランチをチェックアウトするので、そのブランチのものは `main` より古いことがあります。Claude を呼ぶ前に
+  `$RUNNER_TEMP/autodev/` (作業フォルダの外。PR にコミットされない) に写し、そちらを読ませ・動かさせます。
 - **何でも動かせるコマンドを許さない。** `python`・`node`・`find` などを丸ごとは許さず、テスト・lint・決まった
   スクリプト (`python -m pytest`・`ruff check`・`node --test`・`python scripts/autodev.py comments` など) だけを
   許します。ただし、自分で書いたテストを pytest で動かすのは仕事のうちなので、コードを動かす道はなくせません。

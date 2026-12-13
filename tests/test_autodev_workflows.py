@@ -115,6 +115,7 @@ def tools(path, flag):
     text = text.replace("${{ needs.pick.outputs.pr }}", "12")
     text = text.replace("${{ needs.pick.outputs.issue }}", "12")
     text = text.replace("${{ needs.pick.outputs.branch }}", "autodev/issue-12")
+    text = text.replace("${{ runner.temp }}", "/rt")
     found = re.findall(rf'--{flag} "([^"]*)"', text)
     assert len(found) <= 1
     return found[0].split(",") if found else []
@@ -151,7 +152,9 @@ def test_no_general_interpreters(path):
             assert rule in {
                 "Bash(python -m pytest:*)", "Bash(node --test:*)",
                 "Bash(python scripts/autodev.py comments:*)",
-                "Bash(python scripts/autodev.py reply 12 *)",  # 対応している PR だけに返信する
+                # 対応は、ワークフローの版を写したスクリプトで、対応している PR だけを読み・返信する
+                "Bash(python /rt/autodev/autodev.py comments 12)",
+                "Bash(python /rt/autodev/autodev.py reply 12 *)",
                 "Bash(python tests/web/make_parity_fixture.py:*)",
             }, (path.name, rule)
 
@@ -161,8 +164,8 @@ def test_no_general_interpreters(path):
     "git push origin autodev/issue-12",
     "gh pr view 12",
     "gh issue view 12 --json state",
-    "python scripts/autodev.py comments 12",
     "python -m pytest -q",
+    "python tests/web/make_parity_fixture.py",
     "pytest tests/test_autodev.py",
     "node --test tests/web/detector.test.mjs",
     "ruff check .",
@@ -178,6 +181,7 @@ def workflow(name):
 def test_implement_pushes_only_its_branch():
     path = workflow("autodev-implement.yml")
     assert allowed(path, "git push -u origin autodev/issue-12")
+    assert allowed(path, "python scripts/autodev.py comments 12")
     for command in ("git push -u origin autodev/issue-13", "git push origin autodev/issue-12-x",
                     "git push origin autodev/issue-12 HEAD:autodev/issue-1"):
         assert not allowed(path, command), command
@@ -186,7 +190,8 @@ def test_implement_pushes_only_its_branch():
 def test_followup_pushes_only_its_branch_and_replies_by_script():
     path = workflow("autodev-followup.yml")
     assert allowed(path, "git push origin autodev/issue-12")
-    assert allowed(path, "python scripts/autodev.py reply 12 34 reply.md")
+    assert allowed(path, "python /rt/autodev/autodev.py comments 12")
+    assert allowed(path, "python /rt/autodev/autodev.py reply 12 34 reply.md")
     for command in (
         "git push origin feature/x",
         "git push origin autodev/other",
@@ -195,8 +200,12 @@ def test_followup_pushes_only_its_branch_and_replies_by_script():
         "git push origin autodev/issue-12 :feature",
         "git push origin autodev/issue-12 --delete autodev/other",
         "git push origin autodev/issue-12 --tags",
-        "python scripts/autodev.py reply 13 34 reply.md",
-        "python scripts/autodev.py reply 123 34 reply.md",
+        "python /rt/autodev/autodev.py comments 13",
+        "python /rt/autodev/autodev.py reply 13 34 reply.md",
+        "python /rt/autodev/autodev.py reply 123 34 reply.md",
+        # PR のブランチのスクリプトは古いことがある
+        "python scripts/autodev.py comments 12",
+        "python scripts/autodev.py reply 12 34 reply.md",
         "gh api repos/o/r/pulls/12/comments/34/replies -F body=@reply.md",
     ):
         assert not allowed(path, command), command
@@ -238,7 +247,7 @@ def test_dangerous_commands_are_not_allowed(path, command):
 @pytest.mark.parametrize("name", ["implement.md", "followup.md"])
 def test_prompts_read_comments_through_filter(name):
     text = (ROOT / ".github" / "autodev" / name).read_text(encoding="utf-8")
-    assert "python scripts/autodev.py comments" in text
+    assert re.search(r"python (scripts/autodev\.py|<TOOLS>) comments", text)
     for line in text.splitlines():
         if "--comments" in line:
             assert "使いません" in line or "使わない" in line, line
@@ -250,3 +259,20 @@ def test_followup_branch_name_is_checked_before_use():
     step = next(s for s in data["jobs"]["pick"]["steps"] if s.get("id") == "branch")
     assert "safe='^autodev/[A-Za-z0-9._/-]+$'" in step["run"]
     assert '[[ "$head" =~ $safe ]]' in step["run"]
+
+
+def test_followup_uses_prompt_and_script_of_workflow_revision():
+    # PR のブランチの指示とスクリプトは古いことがある。
+    # ワークフローの版を、作業フォルダの外に写して使う
+    data = load(workflow("autodev-followup.yml"))
+    steps = data["jobs"]["followup"]["steps"]
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    copy = names.index("指示とスクリプトを、ワークフローの版から写す")
+    assert copy < next(i for i, n in enumerate(names) if n.startswith(CLAUDE_ACTION))
+    run = steps[copy]["run"]
+    assert ('git show "$GITHUB_SHA:.github/autodev/followup.md"'
+            ' > "$RUNNER_TEMP/autodev/followup.md"') in run
+    assert 'git show "$GITHUB_SHA:scripts/autodev.py" > "$RUNNER_TEMP/autodev/autodev.py"' in run
+    _, step = next(claude_steps(data))
+    assert "${{ runner.temp }}/autodev/followup.md" in step["with"]["prompt"]
+    assert "TOOLS: ${{ runner.temp }}/autodev/autodev.py" in step["with"]["prompt"]
