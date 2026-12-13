@@ -84,6 +84,7 @@ let serverDown = false;
 let detectorPromise = null;
 let detectorReady = false; // 検出器を読み込み終えた (「AI を準備しています」を出さない)
 let loadProgress = {};     // 検出器を読み込んでいる間の、ダウンロードの進み具合 ({ loaded, total }。format.js の preparingText)
+let preparingShown = false; // 状態の欄に AI の準備の進み具合を出している (showPreparing。ほかの表示にしたら false)
 let detectorGen = 0;       // 検出器を捨てるたびに増やす (準備している途中の新しい版も使わない)
 let nextDetector = null;   // 裏で準備した新しい版の検出器。次の推論の前 (getDetector) に差し替える
 let modelCheck = null;     // 新しい版を確かめている間の Promise (同時に 2 つ確かめない)
@@ -133,17 +134,19 @@ function getDetector() {
     infoUrl: MODEL_INFO_URL,
     token: settings.token,
     backend: settings.backend,
+    // 読み込みの段階 (「詳しく」に出す) と、ダウンロードの進み具合 (状態の欄に、何 % 読み込んだかを出す)。
+    // 状態の欄は、AI を待っている処理が準備中を出している間 (preparingShown) だけ書き直す。
+    // ほかの表示 (カメラを起動できないなどのエラー) は上書きしない
     onStatus: (t) => {
       diag.loading = t;
-      setState(preparingText(loadProgress), "busy");
+      if (preparingShown) showPreparing();
+      else renderDetails();
     },
-    // ダウンロードの進み具合 (状態の欄に、何 % 読み込んだかを出す)
     onProgress: (loaded, total) => {
       if (gen !== detectorGen) return;
       loadProgress = { loaded, total };
-      const text = preparingText(loadProgress);
       // 文が変わったときだけ書き直す (読むたびに呼ばれる)
-      if (text !== $("state").textContent) setState(text, "busy");
+      if (preparingShown && preparingText(loadProgress) !== $("state").textContent) showPreparing();
     },
   }).then((det) => {
     if (gen === detectorGen) {
@@ -526,10 +529,20 @@ settingsDialog.addEventListener("close", async () => {
 // ---------- 状態表示 ----------
 
 function setState(text, kind = "idle") {
+  preparingShown = false;
   $("state").textContent = text;
   $("dot").className = `dot ${kind}`;
   showModel();
   renderDetails();
+}
+
+/**
+ * 状態の欄に、このスマホで使う AI の準備の進み具合を出す (AI を待っている処理が呼ぶ: 先読み・監視の開始・
+ * 選んだ画像や動画の検出)。ほかの表示に変えるまで、ダウンロードが進むたびに書き直す (getDetector)。
+ */
+function showPreparing() {
+  setState(preparingText(loadProgress), "busy");
+  preparingShown = true;
 }
 
 /**
@@ -989,7 +1002,8 @@ async function startRelay(cancelled) {
   requestWakeLock();
   newAlarm();
   // 最初の 1 コマは、サーバーがカメラにつなぐまで待つ (つないだ直後は 503 で、次の間隔で取り直す)
-  setState(detectorReady ? frameErrorText("starting") : preparingText(loadProgress), "busy");
+  if (detectorReady) setState(frameErrorText("starting"), "busy");
+  else showPreparing();
   if (detectorReady) checkModel(); // 前に読み込んだモデルなら、新しい版がないか確かめる
   tick();
 }
@@ -1111,7 +1125,10 @@ async function startFileVideo(file) {
   try {
     if (settings.place === "server") await probeServer();
     if (!current()) return;
-    if (useBrowser()) await getDetector();
+    if (useBrowser()) {
+      if (!detectorReady) showPreparing(); // 先読みの途中なら、その続きを待つ
+      await getDetector();
+    }
   } catch (e) {
     if (current()) {
       fail("");
@@ -1182,6 +1199,7 @@ $("upload").addEventListener("change", async (ev) => {
     let r;
     let elapsedMs;
     if (useBrowser()) {
+      if (!detectorReady) showPreparing(); // 先読みの途中なら、その続きを待つ
       const det = await getDetector();
       if (!current()) return;
       setState("検出中…", "busy");
@@ -1259,7 +1277,8 @@ async function start() {
   newAlarm();
   if (useBrowser()) {
     // 初回は、モデルと ONNX Runtime Web の読み込みがある (読み込んだあとは、最初の結果で「見張っています」になる)
-    setState(detectorReady ? watchingText(place()) : preparingText(loadProgress), "busy");
+    if (detectorReady) setState(watchingText(place()), "busy");
+    else showPreparing();
     if (detectorReady) checkModel(); // 前に読み込んだモデルなら、新しい版がないか確かめる
   } else if (settings.transport === "ws") {
     setState(CONNECTING_TEXT, "busy");
@@ -1319,15 +1338,17 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
 async function showIdle() {
   const id = startId;
   $("placeholder").textContent = placeholderText(settings.source);
+  // サーバーのページかが分からない (以前の版で「このスマホ」や「サーバーにつないだカメラ」を選んで保存した) ときは、
+  // 確かめておく。分からないままだと、設定の画面に家のサーバーの項目 (映像・見張る場所・アクセストークン) が出ず、
+  // 選び直せない。「見張る場所」がサーバーのときは、下の probeServer が確かめる
+  if (settings.serverPage === null && (settings.source === "server" || settings.place === "phone")) checkServer();
   if (settings.source === "server") {
     await showIdleRelay(id);
     return;
   }
   let found;
   if (settings.place === "phone") {
-    // このスマホで見張る設定なら、サーバーは要らない。サーバーのページかが分からない (以前の版で「このスマホ」を
-    // 選んだ) ときだけ、確かめておく (分からないままだと、設定の画面に「見張る場所」が出ず、サーバーに戻せない)
-    if (settings.serverPage === null) checkServer();
+    // このスマホで見張る設定なら、サーバーは要らない
     try {
       found = { model: await loadModelInfo() };
     } catch (e) {
@@ -1392,6 +1413,7 @@ async function preloadDetector(id) {
   const gen = detectorGen;
   // 待つ間に監視・画像の検出を始めた、実行環境を変えて読み込み直している (そちらが表示する)
   const idle = () => id === startId && gen === detectorGen && !running && !starting;
+  if (idle()) showPreparing();
   try {
     await getDetector();
   } catch (e) {
