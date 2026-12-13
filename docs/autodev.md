@@ -57,12 +57,9 @@ Claude を呼ぶかどうかは、先に `scripts/autodev.py` が GitHub の様�
    - `ANTHROPIC_API_KEY`: API の従量課金で動かす。
 3. **`main` を守る** (Settings → Rules → Rulesets)。`main` に、「PR を通さない変更を禁じる」と
    「force push を禁じる」を付けます。Claude には `main` への push とマージを許していませんが、
-   トークンの権限では止められないので、GitHub の側でも止めます。
-4. **`anthropics/claude-code-action` をコミットの SHA で固定する**。3 つのワークフローは、まだ `@v1` です
-   (`tests/test_deploy_cloudflare.py::test_actions_pinned_by_sha` が失敗します)。公開から 2 週間以上たった版の
-   SHA を選び、`@<SHA> # v1.x.x` に書き換えます。調べ方:
-   `git ls-remote https://github.com/anthropics/claude-code-action refs/tags/v1`
-5. **Codex の自動レビューを切る** (Codex の設定)。リポジトリのファイルには、自動レビューを入れる設定がありません。
+   禁じるコマンドの一覧には抜け道があり (`main` に切り替えてから push する、など)、トークンの権限でも
+   止められないので、GitHub の側で止めるのが本命です。
+4. **Codex の自動レビューを切る** (Codex の設定)。リポジトリのファイルには、自動レビューを入れる設定がありません。
 
 ### いつも
 
@@ -92,6 +89,8 @@ gh workflow run autodev-followup.yml -f pr=      # 対応 (番号を入れると
 | `AUTODEV_BOTS` | `claude[bot]` | Claude の名前 (Claude が立てた Issue も扱う) |
 | `AUTODEV_REVIEWERS` | `chatgpt-codex-connector[bot]` | 持ち主のほかに、指摘に対応するレビューの書き手 (持ち主が `@codex review` と頼んだときの Codex) |
 
+置いていないとき (Actions は空の文字列で渡します) は、既定を使います。
+
 ## GitHub のトークン
 
 既定では、Claude の GitHub App のトークンを使います (コミットと PR は `claude[bot]` の名前になります)。
@@ -103,10 +102,23 @@ gh workflow run autodev-followup.yml -f pr=      # 対応 (番号を入れると
 
 - **信じる入力を絞る。** 公開リポジトリなので、誰でも Issue やコメントを書けます。扱う Issue は、持ち主か
   Claude が立てたものだけ。実装するのは `autodev:ready` (書き込みの権限がないと付けられない) のものだけ。
-  PR への対応のきっかけにするのは、持ち主と (持ち主が頼んだときの) Codex の書き込みだけ。ほかの人の書き込みは、材料として読むだけにします。
+  PR への対応のきっかけにするのは、持ち主と (持ち主が頼んだときの) Codex の書き込みだけ。
+- **信じない書き込みを、実装と対応の Claude に読ませない。** コメントに指示を書いて Claude を動かそうとする人が
+  いるかもしれないためです。コメントは `python scripts/autodev.py comments <番号>` で、持ち主・Claude・
+  `AUTODEV_REVIEWERS` のものだけを読ませます (書き手は名前で見分けます。`<!-- autodev -->` の印は誰でも書けます)。
+  `gh pr view --comments` などは、禁じる一覧に入れてあります。計画の Claude は、ほかの人の Issue も材料として
+  読みますが、そこから立てた Issue には `autodev:needs-human` を付け、持ち主が読んでから実装に回します。
 - **マージ・承認・`main` への push・force push をさせない。** Claude に許すコマンドの一覧 (`--allowedTools`) に
-  入れず、禁じる一覧 (`--disallowedTools`) にも入れます。`gh api` は、対応の中で行へのコメントに返信する
-  1 つの PR のパスだけを許します。`tests/test_autodev_workflows.py` が、これを確かめます。
+  入れず、禁じる一覧 (`--disallowedTools`) にも入れます (`HEAD:main`・`+` の付いた push・後ろに付けた `--force` も)。
+  `gh api` は、対応の中で行へのコメントに返信するパス (1 つの PR の `comments/<id>/replies`) だけを許します。
+- **何でも動かせるコマンドを許さない。** `python`・`node`・`find` などを丸ごとは許さず、テスト・lint・決まった
+  スクリプト (`python -m pytest`・`ruff check`・`node --test`・`python scripts/autodev.py comments` など) だけを
+  許します。ただし、自分で書いたテストを pytest で動かすのは仕事のうちなので、コードを動かす道はなくせません。
+  守りの本命は、信じない書き込みを読ませないこと・`main` の保護・持ち主がマージの前に読むこと、です。
+  `tests/test_autodev_workflows.py` が、許す・禁じるコマンドの一覧を確かめます。
+- **使う Action を、コミットの SHA で固定する** (`anthropics/claude-code-action@<SHA> # v1.0.290`)。
+  版を上げるときは、公開から 2 週間以上たった版の SHA に書き換えます。調べ方 (注釈付きのタグは `^{}` の行):
+  `git ls-remote https://github.com/anthropics/claude-code-action 'refs/tags/v1.*'`
 - **Claude は自分の動き方を変えない。** `.github/workflows/` と `.github/autodev/` は変えず、要るときは人に渡します。
 - **費用に上限を付ける。** 呼ぶ前に、要るかを確かめます。開いた PR と Issue の数、1 回の手数 (`--max-turns`)、
   時間 (`timeout-minutes`)、同じ PR での対応の回数に上限があります。
