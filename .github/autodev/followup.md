@@ -29,8 +29,8 @@ Codex の自動レビューは止めています。**`@codex review` は書き�
 2. PR のブランチに移る: `git fetch origin && git switch <PR のブランチ>`。
 3. 対象ごとに対応する。
    - **指摘**: まず再現する (テストを書いて失敗を確かめる)。直したら、その指摘に返信する。
-     行へのコメントには `gh api repos/<REPO>/pulls/<PR>/comments/<コメントの id>/replies -F body=@<ファイル>`
-     (本文は先にファイルに書く。id は `comments` の出力にある)、
+     本文は先にファイルに書き、行へのコメントには `python scripts/autodev.py reply <PR> <コメントの id> <ファイル>`
+     (id は `comments` の出力にある。`gh api` は使えないようにしてあります)、
      ほかは `gh pr comment <PR> --body-file <ファイル>` で、どの指摘への返信かが分かるように書く。
      直さないと決めたときも、理由を返信する。返信の最後の行には `<!-- autodev -->` を入れる。
    - **CI の失敗**: `gh run list --branch <ブランチ>` と `gh run view <番号> --log-failed` で原因を読み、直す。
@@ -38,7 +38,8 @@ Codex の自動レビューは止めています。**`@codex review` は書き�
      (rebase と force push はしない)。
    - **持ち主の依頼**: PR の範囲なら対応する。範囲を超えるものは、別の Issue にすると返信する。
 4. 確かめる: `ruff check .`・`pytest`・`node --test tests/web/*.test.mjs` がすべて通ること。
-5. 目的ごとにコミットし (`種別: 要約 (#Issue の番号)`)、`git push` する。
+5. 目的ごとにコミットし (`種別: 要約 (#Issue の番号)`)、`git push origin <PR のブランチ>` する
+   (push できるのは `autodev/` のブランチだけです)。
 6. 最後に、今回の対応のまとめを 1 つ `gh pr comment` する。最後の 2 行は次のとおり:
 
    ```

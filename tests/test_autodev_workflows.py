@@ -45,7 +45,7 @@ def test_never_merges(path):
     for tools in allowed:
         assert "gh pr merge" not in tools
         assert "gh pr review" not in tools
-        assert "Bash(gh api:" not in tools  # 何でも呼べる gh api は許さない
+        assert "Bash(gh api" not in tools  # 何でも呼べる gh api は許さない (返信もスクリプトで)
     assert "gh pr merge --auto" not in text
 
 
@@ -113,6 +113,7 @@ def tools(path, flag):
     text = path.read_text(encoding="utf-8")
     text = text.replace("${{ github.repository }}", "o/r")
     text = text.replace("${{ needs.pick.outputs.pr }}", "12")
+    text = text.replace("${{ needs.pick.outputs.issue }}", "12")
     found = re.findall(rf'--{flag} "([^"]*)"', text)
     assert len(found) <= 1
     return found[0].split(",") if found else []
@@ -149,15 +150,14 @@ def test_no_general_interpreters(path):
             assert rule in {
                 "Bash(python -m pytest:*)", "Bash(node --test:*)",
                 "Bash(python scripts/autodev.py comments:*)",
+                "Bash(python scripts/autodev.py reply 12 *)",  # 対応している PR だけに返信する
                 "Bash(python tests/web/make_parity_fixture.py:*)",
             }, (path.name, rule)
 
 
 @pytest.mark.parametrize("path", CODING, ids=lambda p: p.name)
 @pytest.mark.parametrize("command", [
-    "git push -u origin autodev/issue-12",
-    "git push",
-    "git push origin autodev/issue-12-fix-camera",
+    "git push origin autodev/issue-12",
     "gh pr view 12",
     "gh issue view 12 --json state",
     "python scripts/autodev.py comments 12",
@@ -170,8 +170,39 @@ def test_commands_in_prompts_are_allowed(path, command):
     assert allowed(path, command)
 
 
+def workflow(name):
+    return ROOT / ".github" / "workflows" / name
+
+
+def test_implement_pushes_only_its_branch():
+    path = workflow("autodev-implement.yml")
+    assert allowed(path, "git push -u origin autodev/issue-12")
+    for command in ("git push -u origin autodev/issue-13", "git push origin autodev/issue-12-x",
+                    "git push origin autodev/issue-12 HEAD:autodev/issue-1"):
+        assert not allowed(path, command), command
+
+
+def test_followup_pushes_only_autodev_branches_and_replies_by_script():
+    path = workflow("autodev-followup.yml")
+    assert allowed(path, "git push origin autodev/issue-12-fix-camera")
+    assert allowed(path, "python scripts/autodev.py reply 12 34 reply.md")
+    for command in (
+        "git push origin feature/x",
+        "git push origin autodev/x main",
+        "git push origin autodev/x HEAD:main",
+        "python scripts/autodev.py reply 13 34 reply.md",
+        "python scripts/autodev.py reply 123 34 reply.md",
+        "gh api repos/o/r/pulls/12/comments/34/replies -F body=@reply.md",
+    ):
+        assert not allowed(path, command), command
+
+
 @pytest.mark.parametrize("path", CODING, ids=lambda p: p.name)
 @pytest.mark.parametrize("command", [
+    "git push",
+    "git push origin HEAD",
+    "git push --all origin",
+    "git push origin --mirror",
     "git push --force",
     "git push origin autodev/issue-12 --force-with-lease",
     "git push -f origin autodev/issue-12",
@@ -192,21 +223,11 @@ def test_commands_in_prompts_are_allowed(path, command):
     "node -e 'process.exit()'",
     "find . -exec sh -c id ;",
     "ruff format .",
+    "gh api repos/o/r/pulls/12/comments",
+    "gh api repos/o/r/pulls/12/comments/1 -X PATCH -f body=x -f y=/replies z",
 ])
 def test_dangerous_commands_are_not_allowed(path, command):
     assert not allowed(path, command)
-
-
-def test_followup_gh_api_only_replies():
-    # 行へのコメントの一覧は、誰の書き込みも返す。返信 (書く) だけを許す
-    path = ROOT / ".github" / "workflows" / "autodev-followup.yml"
-    for rule in tools(path, "allowedTools"):
-        if rule.startswith("Bash(gh api"):
-            assert rule == "Bash(gh api repos/o/r/pulls/12/comments/*/replies *)"
-    assert allowed(path, "gh api repos/o/r/pulls/12/comments/34/replies -F body=@reply.md")
-    assert not allowed(path, "gh api repos/o/r/pulls/12/comments")
-    assert not allowed(path, "gh api repos/o/r/pulls/13/comments/34/replies -F body=@x")
-    assert not allowed(path, "gh api repos/o/r/issues/12/comments")
 
 
 @pytest.mark.parametrize("name", ["implement.md", "followup.md"])

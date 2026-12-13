@@ -457,7 +457,35 @@ def test_main_comments_uses_default_reviewers_when_variable_is_empty(capsys):
     assert "P2: 境界の値" in out and "直しました" in out
 
 
-@pytest.mark.parametrize("argv", [["comments"], ["comments", "0"], ["next-issue", "3"]])
-def test_main_comments_number_rules(argv):
+@pytest.mark.parametrize("argv", [
+    ["comments"], ["comments", "0"], ["comments", "-1"], ["comments", "1x"], ["next-issue", "3"],
+    ["reply", "12", "34"], ["reply", "12", "abc", "r.md"], ["reply", "0", "34", "r.md"],
+])
+def test_main_number_rules(argv):
     with pytest.raises(SystemExit):
         autodev.main(argv, env=ENV, session=FakeApi({}))
+
+
+def test_main_reply_posts_to_replies_with_mark(tmp_path, capsys):
+    body = tmp_path / "r.md"
+    body.write_text("直しました (a1b2c3d)\n", encoding="utf-8")
+    api = FakeApi({})
+    autodev.main(["reply", "12", "34", str(body)], env=ENV, session=api)
+    assert api.posts == [("pulls/12/comments/34/replies",
+                          {"body": "直しました (a1b2c3d)\n\n<!-- autodev -->"})]
+    assert "返信しました" in capsys.readouterr().out
+
+
+def test_reply_keeps_existing_mark():
+    api = FakeApi({})
+    gh = autodev.GitHub(REPO, session=api)
+    autodev.reply_to_review_comment(gh, 12, 34, "直さない理由\n<!-- autodev -->\n")
+    assert api.posts[0][1]["body"] == "直さない理由\n<!-- autodev -->"
+
+
+@pytest.mark.parametrize("body", ["", "  \n", "x" * autodev.MAX_REPLY_CHARS])
+def test_reply_rejects_empty_and_too_long(body):
+    api = FakeApi({})
+    with pytest.raises(SystemExit):
+        autodev.reply_to_review_comment(autodev.GitHub(REPO, session=api), 12, 34, body)
+    assert api.posts == []

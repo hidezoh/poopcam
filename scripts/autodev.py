@@ -9,10 +9,12 @@ GitHub Actions の autodev-*.yml が、Claude を呼ぶ前に動かす。Claude 
     python scripts/autodev.py next-issue        # 次に実装する Issue の番号 (なければ空)
     python scripts/autodev.py followup-target   # 指摘・CI の失敗・衝突に対応する PR の番号
     python scripts/autodev.py comments 12       # Issue・PR の、信じる書き手の書き込みだけを出す
+    python scripts/autodev.py reply 12 34 r.md  # PR #12 の行へのコメント 34 に、r.md で返信する
 
 結果は標準出力と、GitHub Actions の出力 ($GITHUB_OUTPUT) に `名前=値` で書く (なければ値は空)。
-理由は標準エラーに書く。`comments` だけは、Claude が読むための文章を標準出力に書く
-(Claude を呼んだ後に、Claude が動かす)。
+理由は標準エラーに書く。`comments` と `reply` は、Claude を呼んだ後に Claude が動かす
+(`comments` は、Claude が読むための文章を標準出力に書く。`reply` は、何でも呼べる `gh api` を
+Claude に許さずに、行へのコメントに返信させるためのもの)。
 
 信じる入力を絞る (公開リポジトリなので、誰でも Issue やコメントを書ける):
 - Issue は、持ち主 (`AUTODEV_OWNER`) か Claude (`AUTODEV_BOTS`) が立てたものだけを扱う。
@@ -126,6 +128,12 @@ class Config:
 
 def _names(value: str) -> frozenset[str]:
     return frozenset(n.strip() for n in value.split(",") if n.strip())
+
+
+def _positive(raw: str) -> int:
+    if not raw.isdigit() or int(raw) <= 0:
+        raise argparse.ArgumentTypeError(f"1 以上の整数で書いてください (今は {raw!r})")
+    return int(raw)
 
 
 def _int(env: Mapping[str, str], key: str, default: int) -> int:
@@ -417,6 +425,22 @@ def format_comments(num: int, comments: list[Comment], skipped: int, cfg: Config
     return "\n".join(lines) + "\n"
 
 
+# GitHub のコメントの本文の上限 (65,536 文字) より少し小さく
+MAX_REPLY_CHARS = 60_000
+
+
+def reply_to_review_comment(gh: GitHub, pr: int, comment_id: int, body: str) -> Any:
+    """PR の行へのコメントに返信する。本文に `<!-- autodev -->` がなければ最後に足す。"""
+    body = body.strip()
+    if not body:
+        raise SystemExit("返信の本文が空です")
+    if MARK not in body:
+        body += f"\n\n{MARK}"
+    if len(body) > MAX_REPLY_CHARS:
+        raise SystemExit(f"返信の本文が長すぎます ({len(body)} 文字。上限 {MAX_REPLY_CHARS})")
+    return gh.post(f"pulls/{pr}/comments/{comment_id}/replies", {"body": body})
+
+
 def ensure_labels(gh: GitHub) -> list[str]:
     have = {lb["name"] for lb in gh.get_all("labels")}
     made = []
@@ -443,15 +467,16 @@ def write_outputs(values: Mapping[str, str], env: Mapping[str, str]) -> None:
 def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
          session: requests.Session | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("command", choices=[
-        "ensure-labels", "plan-needed", "next-issue", "followup-target", "comments",
-    ])
-    p.add_argument("number", nargs="?", type=int, help="comments で読む Issue・PR の番号")
+    sub = p.add_subparsers(dest="command", required=True)
+    for name in ("ensure-labels", "plan-needed", "next-issue", "followup-target"):
+        sub.add_parser(name)
+    c = sub.add_parser("comments", help="信じる書き手の書き込みだけを出す")
+    c.add_argument("number", type=_positive, help="Issue・PR の番号")
+    r = sub.add_parser("reply", help="PR の行へのコメントに返信する")
+    r.add_argument("pr", type=_positive, help="PR の番号")
+    r.add_argument("comment_id", type=_positive, help="返信する行へのコメントの id")
+    r.add_argument("body_file", help="返信の本文を書いたファイル")
     args = p.parse_args(argv)
-    if (args.command == "comments") != (args.number is not None):
-        p.error("番号は comments のときだけ、必ず指定します")
-    if args.number is not None and args.number <= 0:
-        p.error("番号は 1 以上にします")
     env = os.environ if env is None else env
     cfg = Config.from_env(env)
     gh = GitHub(cfg.repo, env.get("GITHUB_TOKEN", ""),
@@ -460,6 +485,12 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     if args.command == "comments":
         comments, skipped = trusted_comments(gh, args.number, cfg)
         sys.stdout.write(format_comments(args.number, comments, skipped, cfg))
+        return 0
+    if args.command == "reply":
+        with open(args.body_file, encoding="utf-8") as f:
+            body = f.read()
+        made = reply_to_review_comment(gh, args.pr, args.comment_id, body)
+        print(f"返信しました: {made.get('html_url', '')}")
         return 0
     if args.command == "ensure-labels":
         made = ensure_labels(gh)
