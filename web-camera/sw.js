@@ -1,6 +1,6 @@
 // Service Worker: アプリの画面 (静的ファイル) と、ブラウザ内検出のモデルをキャッシュする (オフラインで開くため)。
-// 検出 API (/api, /ws) は常にネットワークへ。静的ファイルを変えたら VERSION を上げる。
-const VERSION = "v24";
+// API (/api, /ws) は常にネットワークへ (キャッシュしない)。静的ファイルを変えたら VERSION を上げる。
+const VERSION = "v25";
 const CACHE = `poop-camera-${VERSION}`;
 const SHELL = [
   "./",
@@ -10,7 +10,6 @@ const SHELL = [
   "detector.js",
   "format.js",
   "geometry.js",
-  "relay.js",
   "settings.js",
   "sounds.js",
   "sounds/zundamon-unchi.wav",

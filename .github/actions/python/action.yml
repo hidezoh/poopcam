@@ -1,5 +1,5 @@
 # このリポジトリの Python の準備。CI (ci.yml) と公開のワークフロー (deploy-pwa.yml) で共通に使う。
-# Python の版は、ラズパイ (Raspberry Pi OS Bookworm) の標準に合わせて 3.11。
+# Python の版は、pyproject.toml の requires-python の下限に合わせて 3.11。
 name: Python の準備
 description: Python 3.11 を用意し、pip で依存を入れる (pip のキャッシュあり)
 inputs:

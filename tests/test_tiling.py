@@ -6,16 +6,13 @@
 import numpy as np
 import pytest
 
-from poopcam.config import Settings
 from poopcam.detector import (
     Detection,
-    Detector,
     TiledDetector,
     detect_windows,
     suppress_contained,
     tile_windows,
 )
-from poopcam.main import build_detector
 
 
 class BrightSpotDetector:
@@ -160,29 +157,6 @@ def test_properties_come_from_the_wrapped_detector():
 def test_invalid_arguments_are_rejected(kwargs):
     with pytest.raises(ValueError):
         TiledDetector(BrightSpotDetector(), **kwargs)
-
-
-def test_build_detector_returns_plain_detector_without_tiling(monkeypatch):
-    stub = BrightSpotDetector()
-    monkeypatch.setattr(Detector, "from_model_path", classmethod(lambda cls, *a, **k: stub))
-    assert build_detector(Settings(_env_file=None)) is stub
-
-
-def test_build_detector_wraps_when_roi_or_tiles_are_set(monkeypatch):
-    stub = BrightSpotDetector()
-    monkeypatch.setattr(Detector, "from_model_path", classmethod(lambda cls, *a, **k: stub))
-    detector = build_detector(Settings(_env_file=None, detect_roi=[0.1, 0.0, 0.9, 0.9],
-                                       detect_tile_cols=3, detect_tile_rows=2))
-    assert isinstance(detector, TiledDetector)
-    assert detector.detector is stub
-    assert (detector.roi, detector.cols, detector.rows) == ((0.1, 0.0, 0.9, 0.9), 3, 2)
-    assert detector.full is True                   # 既定は、範囲全体も見る (DETECT_TILE_FULL)
-    no_full = build_detector(Settings(_env_file=None, detect_tile_cols=3, detect_tile_rows=2,
-                                      detect_tile_full=False))
-    assert no_full.full is False
-    # ROI だけ (タイル 1x1) でも包む
-    only_roi = build_detector(Settings(_env_file=None, detect_roi=[0.0, 0.0, 0.5, 0.5]))
-    assert isinstance(only_roi, TiledDetector)
 
 
 @pytest.mark.parametrize("n", [1, 2, 3, 6])

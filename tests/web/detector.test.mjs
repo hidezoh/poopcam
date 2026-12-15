@@ -6,7 +6,7 @@ import test from "node:test";
 import { createHash } from "node:crypto";
 
 import {
-  BrowserDetector, DetectorReleasedError, Gate, ModelMissingError, ModelTokenError, detectWindows, fetchModel,
+  BrowserDetector, DetectorReleasedError, Gate, ModelMissingError, detectWindows, fetchModel,
   fetchModelInfo, letterboxInfo, mergeTiles, modelKey, modelUrl, nms, postprocess, pyRound, rgbaToTensor,
   sha256Hex, suppressContained, tileWindows,
 } from "../../web-camera/detector.js";
@@ -253,8 +253,8 @@ test("fetchModelInfo: 版が変わったことに気づけるように、毎回�
 test("modelUrl: model.json の場所から解決する。url のない古い model.json は model.onnx", () => {
   const at = (info) => modelUrl(info, "vendor/model.json", BASE).href;
   assert.equal(at({ url: "models/poop-overhead-v2.onnx" }), `${BASE}vendor/models/poop-overhead-v2.onnx`);
-  // サーバーの手元のモデルは api/ の下 (トークンが要る)
-  assert.equal(at({ url: "../api/model/local-0123456789abcdef.onnx" }), `${BASE}api/model/local-0123456789abcdef.onnx`);
+  // 同じサイトなら、model.json より上の場所も指せる
+  assert.equal(at({ url: "../models/local-0123456789abcdef.onnx" }), `${BASE}models/local-0123456789abcdef.onnx`);
   assert.equal(at({ names: ["Home", "Poop"] }), `${BASE}vendor/model.onnx`);
   assert.equal(at({ url: "" }), `${BASE}vendor/model.onnx`);
   // ほかのサイトは読まない
@@ -278,10 +278,9 @@ test("sha256Hex: 16 進の SHA-256", async () => {
 test("fetchModel: 取得して、SHA-256 が model.json と同じかを確かめる", async () => {
   const info = { url: "models/p-v2.onnx", sha256: DIGEST };
   const { calls, fetchImpl } = fakeFetch({ "/cam/vendor/models/p-v2.onnx": [200, BODY] });
-  const bytes = await fetchModel(info, "vendor/model.json", { token: "s3cret", fetchImpl, base: BASE });
+  const bytes = await fetchModel(info, "vendor/model.json", { fetchImpl, base: BASE });
   assert.deepEqual([...bytes], [...BODY]);
   assert.equal(calls[0].url, `${BASE}vendor/models/p-v2.onnx`);
-  assert.deepEqual(calls[0].options.headers, {}); // 公開した版には、トークンを送らない
   // 組み合わせがずれていたら (別の版のモデルが返った) 使わない
   await assert.rejects(
     fetchModel({ ...info, sha256: "0".repeat(64) }, "vendor/model.json", { fetchImpl, base: BASE }),
@@ -289,22 +288,10 @@ test("fetchModel: 取得して、SHA-256 が model.json と同じかを確かめ
   );
 });
 
-test("fetchModel: サーバーの手元のモデル (api/ の下) だけ、トークンを送る。401・404 は分けて知らせる", async () => {
-  const info = { url: "../api/model/local-0123456789abcdef.onnx", sha256: DIGEST };
-  const path = "/cam/api/model/local-0123456789abcdef.onnx";
-  let { calls, fetchImpl } = fakeFetch({ [path]: [200, BODY] });
-  await fetchModel(info, "vendor/model.json", { token: "s3cret", fetchImpl, base: BASE });
-  assert.deepEqual(calls[0].options.headers, { Authorization: "Bearer s3cret" });
-
-  ({ fetchImpl } = fakeFetch({ [path]: [401, "{}"] }));
-  const noToken = await fetchModel(info, "vendor/model.json", { fetchImpl, base: BASE }).catch((e) => e);
-  assert.ok(noToken instanceof ModelTokenError);
-  assert.equal(noToken.hasToken, false);
-  const wrong = await fetchModel(info, "vendor/model.json", { token: "x", fetchImpl, base: BASE }).catch((e) => e);
-  assert.equal(wrong.hasToken, true);
-
-  ({ fetchImpl } = fakeFetch({}));
+test("fetchModel: ないとき (404) と、取得できないときを分けて知らせる", async () => {
+  const info = { url: "models/p-v2.onnx", sha256: DIGEST };
+  let { fetchImpl } = fakeFetch({});
   await assert.rejects(fetchModel(info, "vendor/model.json", { fetchImpl, base: BASE }), ModelMissingError);
-  ({ fetchImpl } = fakeFetch({ [path]: [503, ""] }));
+  ({ fetchImpl } = fakeFetch({ "/cam/vendor/models/p-v2.onnx": [503, ""] }));
   await assert.rejects(fetchModel(info, "vendor/model.json", { fetchImpl, base: BASE }), /503/);
 });

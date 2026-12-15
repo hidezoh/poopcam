@@ -27,12 +27,9 @@ log = logging.getLogger(__name__)
 # 読める書式の版。読み方が変わる変更をしたときだけ上げる
 # (項目を足すだけなら上げない。読む側は、知らない項目を無視する)
 SCHEMA = 1
-# サーバーが一覧ファイルを取りに行く URL。main に入った時点で配られる
-# (GitHub の API は使わない。raw.githubusercontent.com は数分キャッシュされるので、少し遅れる)
-DEFAULT_MANIFEST_URL = "https://raw.githubusercontent.com/hidezoh/poopcam/main/models/latest.json"
 # 一覧ファイルの url は、このリポジトリの Releases だけを指す
 RELEASES_URL_PREFIX = "https://github.com/hidezoh/poopcam/releases/download/"
-# 取得するモデルの大きさの上限 (ラズパイの SD カードと通信量のため。今のモデルは約 12MB)
+# 取得するモデルの大きさの上限 (スマホに配る大きさと通信量のため。今のモデルは約 12MB)
 MAX_MODEL_BYTES = 100 * 1024 * 1024
 
 # name はファイル名 (<name>-v<version>.onnx など) にも使うので、英小文字・数字・ハイフンだけにする
@@ -152,7 +149,7 @@ def browser_file_name(name: str | None, version: int | None, sha256: str) -> str
     版ごとに名前を変え、model.json とモデルの組み合わせがずれないようにする (#40)。
     一覧ファイルの版は <name>-v<version>.onnx、名前のない手元のモデルは
     local-<SHA-256 の先頭 16 桁>.onnx (ファイル名・パスは出さない)。
-    scripts/prepare_web.py (公開版) と poopcam-server (サーバーが配る PWA) が同じ名前を使う。
+    scripts/prepare_web.py (vendor/ を作る) と scripts/check_pwa.py (公開版を確かめる) が使う。
     """
     if name is not None and version is not None:
         if not _NAME.fullmatch(name) or not _is_int(version) or version < 1:

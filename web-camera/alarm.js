@@ -24,7 +24,7 @@ export const clearSecFor = (intervalSec) => Math.max(CLEAR_SEC, CLEAR_FRAMES * (
 
 /**
  * 検出の結果のうち、鳴らす対象のクラス (重ならないように並べる)。
- * targets は対象のクラス (サーバーは /api/health の target_classes、ブラウザ内はモデルの target_classes)。
+ * targets は対象のクラス (モデルの target_classes)。
  * 対象が分からない (空) ときは、すべてのクラスが返ってくるので、検出では決めず、通知の判定 (r.notified) に従う
  * (何にでも鳴らし続けないように)。
  */

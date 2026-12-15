@@ -12,7 +12,6 @@ import pytest
 import requests
 
 from poopcam.model_manifest import (
-    DEFAULT_MANIFEST_URL,
     MAX_MODEL_BYTES,
     RELEASES_URL_PREFIX,
     DownloadError,
@@ -79,11 +78,6 @@ def test_repo_latest_json_points_to_published_v1():
     assert (m.name, m.version) == ("poop-overhead", 1)
     assert m.sha256 == "1dff294f35c97038045c41cd033d449bac20258c53ffbabbf7d9c5a1b80f18a5"
     assert m.names == ("Home", "Poop")
-
-
-def test_default_manifest_url_points_to_repo_file_on_main():
-    assert DEFAULT_MANIFEST_URL.endswith("/hidezoh/poopcam/main/models/latest.json")
-    assert DEFAULT_MANIFEST_URL.startswith("https://raw.githubusercontent.com/")
 
 
 # --- 書式の確認 ---

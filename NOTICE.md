@@ -30,7 +30,7 @@
 
 | 名前 | ライセンス | 用途 |
 |---|---|---|
-| YOLOv8 / ultralytics (Ultralytics) | AGPL-3.0 | 学習・ONNX 変換のベース。ラズパイでの推論には使わない |
+| YOLOv8 / ultralytics (Ultralytics) | AGPL-3.0 | 学習・ONNX 変換のベース。スマホでの推論には使わない |
 | poop-overhead v1 (`poop-overhead.onnx`、[GitHub の Releases](https://github.com/hidezoh/poopcam/releases/tag/poop-overhead-v1)) | AGPL-3.0。学習データの一部は Dog Poop (CC BY 4.0) | `poop.onnx` を、Dog Poop と、作者が撮影した映像から作ったタイル (非公開) で追加学習したもの。高い所に置いた 4K のカメラ向け。公開版の PWA (ブラウザ内検出) の既定のモデル。再配布するときは、上の学習データの表示を付けてください |
 
 ## 開発用のスキル (Claude Code)
@@ -50,16 +50,10 @@
 | ONNX Runtime Web (ブラウザ内検出。`scripts/prepare_web.py` が取得して配信元に置く) | MIT |
 | OpenCV (opencv-python-headless) | Apache-2.0 |
 | NumPy | BSD-3-Clause ほか |
-| Pydantic / pydantic-settings | MIT |
 | Requests | Apache-2.0 |
-| google-auth | Apache-2.0 |
-| FastAPI | MIT |
-| Uvicorn | BSD-3-Clause |
-| python-multipart | Apache-2.0 |
 | ONNX | Apache-2.0 |
 | onnxslim | MIT |
 | open_clip_torch | MIT |
-| boto3 (任意) | Apache-2.0 |
 
 ## 画像・素材
 

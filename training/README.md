@@ -29,12 +29,7 @@ python training/export_onnx.py --weights training/runs/poop/weights/best.pt --ou
 フンのないバスの写真での誤検出はありませんでした。室内で使うなら、設置場所で撮った写真で
 必ず確認し、足りなければその写真を足して再学習してください。
 
-使い方 (`.env`)。`Home` は通知の対象にしません。
-
-```dotenv
-MODEL_PATH=src/poopcam/models/poop.onnx
-TARGET_CLASSES=["Poop"]
-```
+PWA で試すときは、知らせる対象を `Poop` にします (`Home` は対象にしません。下の「5. ONNX にエクスポートして PWA で試す」)。
 
 ## 学習データの扱い (元写真単位の分割)
 
@@ -45,7 +40,7 @@ Roboflow の拡張コピー (`xxx.rf.<hash>.jpg`) は、同じ元写真から作
 COCO には「犬のフン」のクラスがないため、初期状態では `dog` クラスで代用しています。
 本番運用では、自分で集めた画像で YOLOv8n をファインチューニングして `poop` クラスを検出させます。
 
-学習は **GPU のある PC か Google Colab** で行い、ラズパイには ONNX ファイルだけを持っていきます。
+学習は **GPU のある PC か Google Colab** で行い、スマホには ONNX ファイルだけを配ります (ブラウザの中で動かす)。
 
 ## 1. 環境
 
@@ -53,8 +48,8 @@ COCO には「犬のフン」のクラスがないため、初期状態では `d
 pip install -e ".[training]"
 ```
 
-> ultralytics は AGPL-3.0 です。学習・エクスポートにだけ使い、ラズパイ側の推論は
-> ONNX Runtime で行う構成にしています。成果物を配布する場合はライセンスを確認してください。
+> ultralytics は AGPL-3.0 です。学習・エクスポートにだけ使い、スマホ側の推論は
+> ONNX Runtime Web で行う構成にしています。成果物を配布する場合はライセンスを確認してください。
 
 ## 2. データセットを集める
 
@@ -97,7 +92,7 @@ names:
 ## 動画から追加学習する (固定カメラ・高解像度)
 
 4K などの映像の中の小さなフンは、画像全体を 640px に縮めると、見つかりません。推論と同じタイル
-(`DETECT_TILE_COLS` / `DETECT_TILE_ROWS`) に切り出した画像で追加学習すると、見つけられるようになります。
+(PWA の設定の「タイル分割」) に切り出した画像で追加学習すると、見つけられるようになります。
 カメラもフンも動かないので、枠を付ける作業は、動画ごとに 1 回で済みます (`training/video_tiles.py`)。
 動画や、そこから作った画像・ラベルは、家の中が写るので公開しません (`training/dataset/` は Git の管理外)。
 
@@ -140,7 +135,7 @@ names:
   成績が高く出すぎます。本当に未知のフンで測れるのは、別の日の `test` の動画だけです。
 - フンの例 (動かないフン 1 か所が 1 例) が少ないと、その見た目に偏ります。別の日・別の見た目のフンを足してください。
 - フンのない映像 (1 日分など) で誤検出を測るまでは、見逃しの数だけで、モデルを信用しないでください。
-- 使うときは、学習と同じタイルに分けて検出します (`DETECT_TILE_COLS` / `DETECT_TILE_ROWS`)。
+- 使うときは、学習と同じタイルに分けて検出します (PWA の設定の「タイル分割」)。
   画像全体を 1 回で検出する使い方には、合いません。
 
 ### 結果 (2026-12-01、高い所に置いた Tapo の 4K のカメラ)
@@ -161,8 +156,7 @@ names:
 - 学習中の mAP50 (0.999) は、検証用の動画のフンが学習用の動画と同じフンだったので、高く出すぎています。
 - 一般の写真 (元の Dog Poop の検証用 184 枚、フン 153 個、タイルなし) では、同梱の `poop.onnx` と同じく 152 個を見つけ、
   誤検出は 4 (同梱は 2) でした。
-- 使い方: `MODEL_PATH=src/poopcam/models/poop-overhead.onnx`、`TARGET_CLASSES=["Poop"]`、`CONFIDENCE_THRESHOLD=0.5`、
-  `DETECT_TILE_COLS=3` (4 でも可)、`DETECT_TILE_ROWS=2` (`DETECT_ROI` は設定しない)。
+- 公開版の PWA の既定のモデルです。PWA の設定の「タイル分割」は、既定の 4x2 (+ 全体) で使います (3x2 でも可)。
 
 ## 4. 学習
 
@@ -172,24 +166,20 @@ python training/train.py --data training/dataset/data.yaml --epochs 100 --imgsz 
 
 結果は `training/runs/poop/weights/best.pt`。`mAP50` が 0.8 前後を目安に、足りなければ画像を足します。
 
-## 5. ONNX にエクスポートしてラズパイへ
+## 5. ONNX にエクスポートして PWA で試す
 
 ```bash
 python training/export_onnx.py --weights training/runs/poop/weights/best.pt --output poop.onnx
-scp src/poopcam/models/poop.onnx pi@raspberrypi.local:~/poopcam/src/poopcam/models/
+# 手元のモデルで web-camera/vendor/ を作る。--target は data.yaml の names と同じ綴り
+# (大文字・小文字も区別。上の例の data.yaml なら poop、Roboflow の Dog Poop なら Poop)
+python scripts/prepare_web.py --model src/poopcam/models/poop.onnx --target poop
+python -m http.server 8000 -d web-camera   # http://localhost:8000 を、この PC のブラウザで開く
 ```
 
-ラズパイの `.env` を変更してサービスを再起動します。`TARGET_CLASSES` は `data.yaml` の `names` と
-同じ綴りにします (大文字・小文字も区別。上の例の `data.yaml` なら `poop`、Roboflow の Dog Poop なら `Poop`)。
-
-```dotenv
-MODEL_PATH=src/poopcam/models/poop.onnx
-TARGET_CLASSES=["poop"]
-```
-
-```bash
-sudo systemctl restart poopcam
-```
+PWA の「画像・動画を選んで検出」で、フンの写真や録画に枠が付くかを確かめます。localhost なら、HTTPS でなくても
+カメラも使えます (COOP / COEP のヘッダーがないので、WebAssembly は 1 スレッドで動きます)。
+手元のモデルは、公開用のフォルダ (`deploy/cloudflare/build-site.sh`) には入れられません。みんなに配るときは、
+Releases に公開して一覧ファイルを更新します ([docs/publish-model.md](../docs/publish-model.md))。
 
 ## 6. 学習したモデルを公開するとき
 
@@ -223,6 +213,6 @@ python training/export_onnx.py --weights yolov8s-worldv2.pt \
 
 ## 速度を上げたいとき
 
-- `--imgsz 320` でエクスポート (と学習) し、`.env` の `INPUT_SIZE=320` にする。小さい物体は苦手になる。
-- `DETECTION_INTERVAL_SEC` を伸ばす (フンは動かないので 2〜5 秒間隔でも十分)。
-- Raspberry Pi AI Kit / AI HAT+ (Hailo) を使う場合は Hailo 向けに別途コンパイルが必要 (未対応)。
+- PWA の設定の「検出の間隔」を伸ばす (フンは動かないので 3〜10 秒間隔でも十分)。
+- タイル分割を減らす (「なし」なら推論は 1 回。ただし、高い所から撮った小さなフンは見落とす)。
+- `--imgsz 320` でエクスポート (と学習) する。小さい物体は苦手になる。
