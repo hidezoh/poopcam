@@ -43,8 +43,9 @@ let loads = 0;
 /**
  * app.js を新しく読み込む。1 回目の model.json (開いたときの表示用) はすぐ返し、2 回目から (AI の読み込み) は
  * releaseAi() まで返さない。camera.error を入れると、カメラを起動できない。
+ * saveData (データセーバー) なら、開いただけでは AI を読み込まない。
  */
-async function loadApp(t) {
+async function loadApp(t, { saveData = false } = {}) {
   const elements = new Map();
   const $ = (id) => {
     if (!elements.has(id)) elements.set(id, new FakeElement());
@@ -62,6 +63,7 @@ async function loadApp(t) {
       AudioContext: class { resume() {} },
     },
     navigator: {
+      connection: { saveData },
       mediaDevices: {
         async getUserMedia() {
           if (camera.error) throw camera.error;
@@ -85,6 +87,8 @@ async function loadApp(t) {
   await settle();
   return {
     camera,
+    /** AI の読み込みを始めたか。 */
+    aiRequested: () => infoRequests > 1,
     state: () => $("state").textContent,
     toggle: async () => { $("toggle").click(); await settle(); },
     /** AI の読み込みを次の段階に進める (「ONNX Runtime を読み込み中」が届く)。 */
@@ -98,8 +102,8 @@ async function loadApp(t) {
 
 const denied = () => Object.assign(new Error("denied"), { name: "NotAllowedError" });
 
-test("AI の読み込み中にカメラを起動できなかったら、あとから読み込みが進んでも、失敗の表示を残す", async (t) => {
-  const app = await loadApp(t);
+test("押してから読み込むとき (データセーバー): AI の読み込み中にカメラを起動できなかったら、あとから読み込みが進んでも、失敗の表示を残す", async (t) => {
+  const app = await loadApp(t, { saveData: true });
   await app.toggle(); // 監視を開始 (AI を読み込み始める)
   assert.equal(app.state(), PREPARING_TEXT);
   await app.toggle(); // 読み込みの途中で止める
@@ -110,8 +114,8 @@ test("AI の読み込み中にカメラを起動できなかったら、あと�
   assert.equal(app.state(), DENIED_TEXT);
 });
 
-test("AI の読み込み中に監視を止めたら、あとから読み込みが進んでも、「停止中」のまま", async (t) => {
-  const app = await loadApp(t);
+test("押してから読み込むとき (データセーバー): AI の読み込み中に監視を止めたら、あとから読み込みが進んでも、「停止中」のまま", async (t) => {
+  const app = await loadApp(t, { saveData: true });
   await app.toggle();
   await app.toggle();
   assert.equal(app.state(), IDLE_TEXT);
@@ -119,12 +123,40 @@ test("AI の読み込み中に監視を止めたら、あとから読み込み�
   assert.equal(app.state(), IDLE_TEXT);
 });
 
-test("AI の読み込み中に監視を始め直したら、「準備しています」に戻る", async (t) => {
-  const app = await loadApp(t);
+test("押してから読み込むとき (データセーバー): AI の読み込み中に監視を始め直したら、「準備しています」に戻る", async (t) => {
+  const app = await loadApp(t, { saveData: true });
   await app.toggle();
   await app.toggle();
   assert.equal(app.state(), IDLE_TEXT);
   await app.toggle();
   assert.equal(app.state(), PREPARING_TEXT);
   await app.toggle(); // 検出の繰り返し (タイマー) を残さない
+});
+
+test("開いたらすぐ AI を読み込み始める", async (t) => {
+  const app = await loadApp(t);
+  assert.ok(app.aiRequested());
+  assert.equal(app.state(), PREPARING_TEXT);
+});
+
+test("データセーバーなら、開いただけでは AI を読み込まない", async (t) => {
+  const app = await loadApp(t, { saveData: true });
+  assert.ok(!app.aiRequested());
+  assert.equal(app.state(), IDLE_TEXT);
+});
+
+test("先読みの途中にカメラを起動できなかったら、あとから読み込みが進んでも、失敗の表示を残す", async (t) => {
+  const app = await loadApp(t);
+  app.camera.error = denied();
+  await app.toggle();
+  assert.equal(app.state(), DENIED_TEXT);
+  await app.releaseAi();
+  assert.equal(app.state(), DENIED_TEXT);
+});
+
+test("先読みの途中で監視を始めて止めたら、読み込みを続けていることを出す", async (t) => {
+  const app = await loadApp(t);
+  await app.toggle();
+  await app.toggle();
+  assert.equal(app.state(), PREPARING_TEXT);
 });

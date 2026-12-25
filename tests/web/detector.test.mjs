@@ -7,8 +7,8 @@ import { createHash } from "node:crypto";
 
 import {
   BrowserDetector, DetectorReleasedError, Gate, ModelMissingError, detectWindows, fetchModel,
-  fetchModelInfo, letterboxInfo, mergeTiles, modelKey, modelUrl, nms, postprocess, pyRound, rgbaToTensor,
-  sha256Hex, suppressContained, tileWindows,
+  fetchModelInfo, letterboxInfo, mergeTiles, modelKey, modelUrl, nms, postprocess, progressParts, pyRound, readBytes,
+  rgbaToTensor, sha256Hex, suppressContained, tileWindows,
 } from "../../web-camera/detector.js";
 
 const parity = JSON.parse(readFileSync(new URL("./fixtures/parity.json", import.meta.url)));
@@ -286,6 +286,67 @@ test("fetchModel: 取得して、SHA-256 が model.json と同じかを確かめ
     fetchModel({ ...info, sha256: "0".repeat(64) }, "vendor/model.json", { fetchImpl, base: BASE }),
     /model\.json と違います/,
   );
+});
+
+test("fetchModel: 読んだ量を onProgress に知らせる (状態の欄に % を出すため)", async () => {
+  const info = { url: "models/p-v2.onnx", sha256: DIGEST };
+  const { fetchImpl } = fakeFetch({ "/cam/vendor/models/p-v2.onnx": [200, BODY] });
+  const seen = [];
+  await fetchModel(info, "vendor/model.json", { fetchImpl, base: BASE, onProgress: (l, t) => seen.push([l, t]) });
+  assert.deepEqual(seen.at(-1), [BODY.length, BODY.length]);
+});
+
+/** chunks を順に流す本文。 */
+const stream = (chunks) => new ReadableStream({
+  start(c) {
+    for (const x of chunks) c.enqueue(new Uint8Array(x));
+    c.close();
+  },
+});
+
+test("readBytes: 読んだ量と全体 (Content-Length) を知らせながら読み、1 つのバイト列にする", async () => {
+  const seen = [];
+  const res = new Response(stream([[1, 2, 3], [4, 5]]), { headers: { "Content-Length": "5" } });
+  const bytes = await readBytes(res, (l, t) => seen.push([l, t]));
+  assert.deepEqual([...bytes], [1, 2, 3, 4, 5]);
+  assert.deepEqual(seen, [[0, 5], [3, 5], [5, 5], [5, 5]]);
+});
+
+test("readBytes: 全体が分からない (Content-Length がない・圧縮されている) ときは null。読み終えたら全体を知らせる", async () => {
+  for (const headers of [{}, { "Content-Length": "4", "Content-Encoding": "br" }]) {
+    const seen = [];
+    const bytes = await readBytes(new Response(stream([[1, 2], [3]]), { headers }), (l, t) => seen.push([l, t]));
+    assert.deepEqual([...bytes], [1, 2, 3]);
+    assert.deepEqual(seen, [[0, null], [2, null], [3, null], [3, 3]]);
+  }
+});
+
+test("readBytes: Content-Length より多く届いても、すべて読む", async () => {
+  const res = new Response(stream([[1, 2], [3, 4, 5]]), { headers: { "Content-Length": "2" } });
+  assert.deepEqual([...(await readBytes(res))], [1, 2, 3, 4, 5]);
+});
+
+test("readBytes: 本文を少しずつ読めない (古いブラウザ) ときは、まとめて読み、終わりだけ知らせる", async () => {
+  const seen = [];
+  const res = { headers: new Headers(), arrayBuffer: async () => new Uint8Array([7, 8]).buffer };
+  assert.deepEqual([...(await readBytes(res, (l, t) => seen.push([l, t])))], [7, 8]);
+  assert.deepEqual(seen, [[2, 2]]);
+});
+
+test("progressParts: 同時に取得するファイルの進み具合をまとめる。全体は、どれも分かってから", () => {
+  const seen = [];
+  const [model, wasm] = progressParts(2, (l, t) => seen.push([l, t]));
+  model(0, 10); // wasm の全体がまだ分からない
+  wasm(0, 20);
+  model(5, 10);
+  wasm(20, 20);
+  assert.deepEqual(seen, [[0, null], [0, 30], [5, 30], [25, 30]]);
+  const seen2 = [];
+  const [a, b] = progressParts(2, (l, t) => seen2.push([l, t]));
+  a(1, null); // 全体が分からないファイルがあれば、全体は出さない
+  b(2, 5);
+  assert.deepEqual(seen2, [[1, null], [3, null]]);
+  progressParts(1)[0](1, 1); // 知らせる先がなくてもよい
 });
 
 test("fetchModel: ないとき (404) と、取得できないときを分けて知らせる", async () => {

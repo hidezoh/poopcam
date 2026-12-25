@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  IDLE_TEXT, MODEL_MISSING_NOTE, MODEL_MISSING_TEXT, PLACEHOLDER_TEXT, PREPARING_TEXT, WATCHING_TEXT,
+  IDLE_TEXT, MODEL_MISSING_NOTE, MODEL_MISSING_TEXT, PLACEHOLDER_TEXT, PREPARING_TEXT, READY_TEXT, WATCHING_TEXT,
   alertText, backendName, boxLabel, detailRows, displayLabel, fileVideoStateText, finishText, formatTime, foundText,
-  imageResultText, isVideoFile, labelText, modelCheckText, modelLineText, modelText, resultText, silencedText,
+  imageResultText, isVideoFile, labelText, modelCheckText, modelLineText, modelText, preparingText, resultText, silencedText,
   stopAlarmText, targetsText, tileText,
 } from "../../web-camera/format.js";
 
@@ -165,11 +165,29 @@ test("resultText: 見つけた数と、確かめた時刻 (動き続けている
 test("状態の欄: このスマホの中で見張ることと、知らせ方が分かる", () => {
   assert.equal(WATCHING_TEXT, "📱 このスマホの中で見張っています。見つけたら音とバイブで知らせます");
   assert.equal(IDLE_TEXT, "停止中。開始すると、このスマホの中で見張ります");
+  // AI を読み込み終えたら、すぐ見張れることを出す
+  assert.equal(READY_TEXT, "停止中。準備ができています。開始すると、このスマホの中で見張ります");
   assert.equal(PLACEHOLDER_TEXT, "「監視を開始」を押すとカメラが起動します");
 });
 
+const MB = 1024 * 1024;
+
+test("AI の準備: ダウンロードの進み具合を % と MB で出す。終わったら仕上げ中、全体が分からなければ読んだ量", () => {
+  assert.equal(preparingText(), PREPARING_TEXT); // 進み具合が届く前 (初回の大きさの目安を出す)
+  assert.equal(preparingText({ loaded: 0, total: null }), PREPARING_TEXT);
+  assert.equal(preparingText({ loaded: 12 * MB, total: 34 * MB }), "📱 このスマホで使う AI を準備しています 35% (12 / 34MB)");
+  assert.equal(preparingText({ loaded: 34 * MB - 1, total: 34 * MB }), "📱 このスマホで使う AI を準備しています 99% (34 / 34MB)");
+  assert.equal(preparingText({ loaded: 34 * MB, total: 34 * MB }), "📱 このスマホで使う AI を準備しています (仕上げています)");
+  assert.equal(preparingText({ loaded: 5 * MB, total: null }), "📱 このスマホで使う AI を準備しています (5MB 読み込みました)");
+});
+
 test("状態の文は、専門用語を使わず、幅 360px の画面で 2 行に収まる長さ", () => {
-  for (const t of [WATCHING_TEXT, IDLE_TEXT, PREPARING_TEXT, MODEL_MISSING_TEXT]) {
+  const texts = [
+    WATCHING_TEXT, IDLE_TEXT, READY_TEXT, PREPARING_TEXT, MODEL_MISSING_TEXT,
+    preparingText({ loaded: 12 * MB, total: 34 * MB }), preparingText({ loaded: 34 * MB, total: 34 * MB }),
+    preparingText({ loaded: 120 * MB }),
+  ];
+  for (const t of texts) {
     assert.doesNotMatch(t, /WebSocket|HTTP|WebGPU|WebAssembly|推論|vendor|prepare_web|ONNX|サーバー/, t);
     // 14px の文字で、1 行に全角 20 字ほど (幅 360px の画面。左右の余白と点を除く)。半角は 0.5 字と数える
     const width = [...t].reduce((w, c) => w + (/[\x20-\x7e]/.test(c) ? 0.5 : 1), 0);

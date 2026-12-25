@@ -6,15 +6,18 @@
 // - カメラ (getUserMedia) は HTTPS か localhost でしか使えない
 // - モデルは、監視を始めるときと 1 時間ごとに vendor/model.json を取り直し、版が変わっていたら、
 //   裏で新しい版を準備して、次の推論の前に差し替える (#40)。状態の欄に「使っている AI」を出す
+// - 開いたらすぐ AI を読み込み始め、進み具合 (%) を状態の欄に出す (「監視を開始」を押してから待たないように。
+//   データセーバーなら押すまで読まない)
 
 import { Alarm, RINGING, SILENCED, clearSecFor, targetLabels } from "./alarm.js";
 import {
   BrowserDetector, DetectorReleasedError, Gate, ModelMissingError, fetchModelInfo, modelKey,
 } from "./detector.js";
 import {
-  IDLE_TEXT, MODEL_MISSING_NOTE, MODEL_MISSING_TEXT, PLACEHOLDER_TEXT, PREPARING_TEXT, WATCHING_TEXT,
+  IDLE_TEXT, MODEL_MISSING_NOTE, MODEL_MISSING_TEXT, PLACEHOLDER_TEXT, READY_TEXT, WATCHING_TEXT,
   alertText, backendName, boxLabel, detailRows, fileVideoStateText, finishText, foundText, imageResultText,
-  isVideoFile, modelCheckText, modelLineText, resultText, silencedText, stopAlarmText, targetsText, tileText,
+  isVideoFile, modelCheckText, modelLineText, preparingText, resultText, silencedText, stopAlarmText, targetsText,
+  tileText,
 } from "./format.js";
 import { boxToScreen, labelPosition, overlayTransform, tileSeams } from "./geometry.js";
 import { loadSettings, parseSound, saveSettings, settingsFromForm, tileOptions } from "./settings.js";
@@ -61,6 +64,8 @@ let videoGate = null;
 let videoStats = null;
 let detectorPromise = null;
 let detectorReady = false; // 検出器を読み込み終えた (「AI を準備しています」を出さない)
+let loadProgress = {};     // 検出器を読み込んでいる間の、ダウンロードの進み具合 ({ loaded, total }。format.js の preparingText)
+let preparingShown = false; // 状態の欄に AI の準備の進み具合を出している (showPreparing。ほかの表示にしたら false)
 let detectorGen = 0;       // 検出器を捨てるたびに増やす (準備している途中の新しい版も使わない)
 let nextDetector = null;   // 裏で準備した新しい版の検出器。次の推論の前 (getDetector) に差し替える
 let modelCheck = null;     // 新しい版を確かめている間の Promise (同時に 2 つ確かめない)
@@ -83,14 +88,23 @@ function getDetector() {
   if (nextDetector && !fileVideo) swapDetector();
   if (detectorPromise) return detectorPromise;
   const gen = detectorGen;
+  loadProgress = {};
   const pending = BrowserDetector.create({
     infoUrl: MODEL_INFO_URL,
     backend: settings.backend,
-    // 状態の欄は書き直さない。読み込みが進む間に、カメラを起動できなかった・監視を止めたなど、ほかの表示に
-    // 変わっていることがある (「準備しています」は、AI を待つ処理が自分で出す)
+    // 読み込みの段階 (「詳しく」に出す) と、ダウンロードの進み具合 (状態の欄に、何 % 読み込んだかを出す)。
+    // 状態の欄は、AI を待っている処理が準備中を出している間 (preparingShown) だけ書き直す。
+    // ほかの表示 (カメラを起動できないなどのエラー) は上書きしない
     onStatus: (t) => {
       diag.loading = t;
-      renderDetails();
+      if (preparingShown) showPreparing();
+      else renderDetails();
+    },
+    onProgress: (loaded, total) => {
+      if (gen !== detectorGen) return;
+      loadProgress = { loaded, total };
+      // 文が変わったときだけ書き直す (読むたびに呼ばれる)
+      if (preparingShown && preparingText(loadProgress) !== $("state").textContent) showPreparing();
     },
   }).then((det) => {
     if (gen === detectorGen) {
@@ -332,10 +346,20 @@ settingsDialog.addEventListener("close", async () => {
 // ---------- 状態表示 ----------
 
 function setState(text, kind = "idle") {
+  preparingShown = false;
   $("state").textContent = text;
   $("dot").className = `dot ${kind}`;
   showModel();
   renderDetails();
+}
+
+/**
+ * 状態の欄に、このスマホで使う AI の準備の進み具合を出す (AI を待っている処理が呼ぶ: 先読み・監視の開始・
+ * 選んだ画像や動画の検出)。ほかの表示に変えるまで、ダウンロードが進むたびに書き直す (getDetector)。
+ */
+function showPreparing() {
+  setState(preparingText(loadProgress), "busy");
+  preparingShown = true;
 }
 
 /** 状態の欄の「使っている AI」(#43 の 2。vendor/model.json)。新しい版に差し替えたら、ここも変わる。 */
@@ -507,7 +531,7 @@ async function tick() {
   const current = () => running && id === startId;
   inFlight = true;
   try {
-    if (!detectorReady) setState(PREPARING_TEXT, "busy"); // 読み込みに失敗したあとのやり直しでも出す
+    if (!detectorReady) showPreparing(); // 読み込みに失敗したあとのやり直しでも出す
     const det = await getDetector();
     if (!current()) return;
     const at = video.currentTime; // 選んだ動画なら、このコマの再生位置で判定する
@@ -643,7 +667,8 @@ async function startFileVideo(file) {
   if (!current()) return;
   // 検出の準備 (モデルの読み込み) が済んでから、頭から再生する。
   // 準備の間も再生していると、その間のコマを検出しないまま進む (短い動画では最後まで)
-  setState(detectorReady ? "検出の準備中…" : PREPARING_TEXT, "busy");
+  if (detectorReady) setState("検出の準備中…", "busy");
+  else showPreparing(); // 先読みの途中なら、その続きを待つ
   try {
     await getDetector();
   } catch (e) {
@@ -708,7 +733,8 @@ $("upload").addEventListener("change", async (ev) => {
   stage.classList.add("still");
   lastResult = null;
   drawOverlay();
-  setState(detectorReady ? "検出中…" : PREPARING_TEXT, "busy");
+  if (detectorReady) setState("検出中…", "busy");
+  else showPreparing(); // 先読みの途中なら、その続きを待つ
   try {
     const det = await getDetector();
     if (!current()) return;
@@ -772,7 +798,8 @@ async function start() {
   requestWakeLock();
   newAlarm();
   // 初回は、モデルと ONNX Runtime Web の読み込みがある (読み込んだあとは、最初の結果で「見張っています」になる)
-  setState(detectorReady ? WATCHING_TEXT : PREPARING_TEXT, "busy");
+  if (detectorReady) setState(WATCHING_TEXT, "busy");
+  else showPreparing();
   if (detectorReady) checkModel(); // 前に読み込んだモデルなら、新しい版がないか確かめる
   tick();
 }
@@ -796,7 +823,9 @@ async function stop() {
   stage.classList.remove("running");
   toggleBtn.textContent = "監視を開始";
   showTargets();
-  setState(IDLE_TEXT);
+  setState(detectorReady ? READY_TEXT : IDLE_TEXT);
+  // AI を読み込んでいる途中で止めたら、読み込みは続け、終わったら「準備ができています」にする
+  if (!detectorReady && detectorPromise) preloadDetector(startId);
 }
 
 toggleBtn.addEventListener("click", () => (running || starting ? stop() : start()));
@@ -824,10 +853,32 @@ async function showIdle() {
   if (id !== startId || running || starting) return; // 待つ間に監視・画像の検出を始めた
   if (model) {
     showTargets(model);
-    setState(IDLE_TEXT);
+    setState(detectorReady ? READY_TEXT : IDLE_TEXT);
+    preloadDetector(id);
   } else {
     showError(error); // モデルがない (静的ホスティングに vendor/ を置いていない) など
   }
+}
+
+/**
+ * 監視を始める前に、このスマホで使う AI (ONNX Runtime Web とモデル。初回は 25〜35MB) を読み込んでおく
+ * (止まっているときの表示を出したあと)。「監視を開始」を押してから、ダウンロードを待たなくてよいように。
+ * 読み込んでいる間は、状態の欄に進み具合を出す (getDetector)。データセーバー (Save-Data) をオンにしている
+ * 端末では、押すまで読み込まない。id は showIdle を始めたときの startId (待つ間に何かを始めたら、表示を変えない)。
+ */
+async function preloadDetector(id) {
+  if (detectorReady || navigator.connection?.saveData) return;
+  const gen = detectorGen;
+  // 待つ間に監視・画像の検出を始めた、実行環境を変えて読み込み直している (そちらが表示する)
+  const idle = () => id === startId && gen === detectorGen && !running && !starting;
+  if (idle()) showPreparing();
+  try {
+    await getDetector();
+  } catch (e) {
+    if (idle()) showError(e); // 読み込みは、次の操作 (監視を開始など) でやり直す
+    return;
+  }
+  if (idle()) setState(READY_TEXT);
 }
 
 showIdle();

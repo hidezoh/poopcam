@@ -113,11 +113,28 @@ export const WATCHING_TEXT = "📱 このスマホの中で見張っています
 /** 止まっているときの状態。 */
 export const IDLE_TEXT = "停止中。開始すると、このスマホの中で見張ります";
 
+/** 止まっていて、このスマホで使う AI を読み込み終えた (開始してすぐ見張れる) ときの状態。 */
+export const READY_TEXT = "停止中。準備ができています。開始すると、このスマホの中で見張ります";
+
 /** 映像の欄に、監視を始める前に出す案内。 */
 export const PLACEHOLDER_TEXT = "「監視を開始」を押すとカメラが起動します";
 
 // モデル (約 12MB) と ONNX Runtime Web (WebAssembly 約 11MB、WebGPU 約 22MB) を読み込む
 export const PREPARING_TEXT = "📱 このスマホで使う AI を準備しています (初回は 25〜35MB ほどダウンロードします)";
+
+const MB = 1024 * 1024;
+
+/**
+ * このスマホで使う AI を準備している間の状態。loaded・total は、ダウンロードの進み具合 (バイト数。
+ * total は分からなければ null)。読み終えたあとも、モデルの準備 (数秒) が終わるまでこの欄を出す。
+ * 2 回目からは、ブラウザに残っているものを使うので、すぐ 100% になる。
+ */
+export function preparingText({ loaded = 0, total = null } = {}) {
+  const head = "📱 このスマホで使う AI を準備しています";
+  if (!total) return loaded ? `${head} (${Math.round(loaded / MB)}MB 読み込みました)` : PREPARING_TEXT;
+  if (loaded >= total) return `${head} (仕上げています)`;
+  return `${head} ${Math.floor((loaded / total) * 100)}% (${Math.round(loaded / MB)} / ${Math.round(total / MB)}MB)`;
+}
 
 // モデルがないとき。一般向けの文を状態の欄に、開発者向けの文 (置き方) を「詳しく」に出す
 export const MODEL_MISSING_TEXT = "見張るための AI が見つかりません。設置した人に連絡してください";
