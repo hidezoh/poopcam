@@ -58,11 +58,11 @@ Claude を呼ぶかどうかは、先に `scripts/autodev.py` が GitHub の様�
 3. **`main` を守る** (Settings → Rules → Rulesets)。`main` に、「PR を通さない変更を禁じる」と
    「force push を禁じる」を付けます。Claude には `main` への push とマージを許していませんが、
    トークンの権限では止められないので、GitHub の側でも止めます。
-4. **`anthropics/claude-code-action` をコミットの SHA で固定する**。3 つのワークフローは、まだ `@v1` です
-   (`tests/test_deploy_cloudflare.py::test_actions_pinned_by_sha` が失敗します)。公開から 2 週間以上たった版の
-   SHA を選び、`@<SHA> # v1.x.x` に書き換えます。調べ方:
-   `git ls-remote https://github.com/anthropics/claude-code-action refs/tags/v1`
-5. **Codex の自動レビューを切る** (Codex の設定)。リポジトリのファイルには、自動レビューを入れる設定がありません。
+4. **Codex の自動レビューを切る** (Codex の設定)。リポジトリのファイルには、自動レビューを入れる設定がありません。
+
+`anthropics/claude-code-action` は、ほかの Actions と同じく、コミットの SHA で固定しています
+(v1.0.286、2026-12-06)。上げるときは、公開から 2 週間以上たった版の SHA に書き換えます
+(`git ls-remote --tags https://github.com/anthropics/claude-code-action` で調べる)。
 
 ### いつも
 

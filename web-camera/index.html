@@ -20,8 +20,6 @@
     <div id="stage">
       <video id="video" playsinline muted autoplay></video>
       <img id="still" alt="選んだ画像" hidden>
-      <!-- サーバーにつないだカメラ (Tapo など) から受け取ったコマ (設定の「映像」) -->
-      <canvas id="frame" hidden></canvas>
       <canvas id="overlay"></canvas>
       <div id="placeholder">「監視を開始」を押すとカメラが起動します</div>
     </div>
@@ -45,7 +43,7 @@
       <button id="toggle" type="button" class="primary">監視を開始</button>
       <button id="settingsBtn" type="button">設定</button>
     </div>
-    <!-- 確認用: カメラの代わりに、写真や録画を選んで検出 (通知は送らない) -->
+    <!-- 確認用: カメラの代わりに、写真や録画を選んで検出 -->
     <label class="button" id="uploadLabel">画像・動画を選んで検出
       <input id="upload" type="file" accept="image/*,video/*" hidden>
     </label>
@@ -64,6 +62,9 @@
     <dialog id="settings">
       <form method="dialog" id="settingsForm">
         <h2>設定</h2>
+        <label>検出の間隔 (秒)
+          <input name="interval" type="number" min="1" max="60" step="0.5" required>
+        </label>
         <label>検出したときの音 (この端末で鳴らす)
           <select name="sound">
             <option value="zundamon">ずんだもん「うんち！」</option>
@@ -81,35 +82,6 @@
             <option value="user">前面カメラ</option>
           </select>
         </label>
-        <label>検出の間隔 (秒)
-          <input name="interval" type="number" min="1" max="60" step="0.5" required>
-        </label>
-        <!-- 家のサーバー (poopcam-server) から開いたときだけ出す (.server-only。app.js の showServerSettings)。
-             サーバーのないページ (公開版) では隠して使えなくする (disabled の中の入力は、保存のときに確かめない) -->
-        <fieldset class="server-only" hidden disabled>
-          <legend>家のサーバー</legend>
-          <!-- サーバーにつないだカメラは、サーバーにカメラがあるとき (api/cameras) だけ選べる (app.js が切り替える) -->
-          <label>映像
-            <select name="source">
-              <option value="camera">このスマホのカメラ</option>
-              <option value="server" disabled>サーバーにつないだカメラ (Tapo など)</option>
-            </select>
-          </label>
-          <p id="sourceHint" class="hint" hidden></p>
-          <label>見張る場所
-            <select name="place">
-              <option value="server">サーバー (LINE などにも通知)</option>
-              <option value="phone">このスマホ (サーバー不要。音とバイブだけ)</option>
-            </select>
-          </label>
-          <p id="placeHint" class="hint" hidden></p>
-          <label>アクセストークン
-            <input name="token" type="password" autocomplete="off" placeholder="サーバーの SERVER_API_TOKEN">
-          </label>
-          <label>カメラ名 (LINE などの通知に表示)
-            <input name="cameraId" pattern="[A-Za-z0-9_\-]{1,32}" placeholder="garden" required>
-          </label>
-        </fieldset>
         <!-- 専門的な設定 (ふだんは変えなくてよい) -->
         <details id="advanced">
           <summary>詳しい設定</summary>
@@ -129,24 +101,6 @@
               <option value="4x3">4x3 + 全体 (推論 13 回)</option>
             </select>
           </label>
-          <fieldset class="server-only" hidden disabled>
-            <legend>家のサーバーで見張るとき</legend>
-            <label>サーバーとの通信
-              <select name="transport">
-                <option value="ws">WebSocket (既定)</option>
-                <option value="http">HTTP POST</option>
-              </select>
-            </label>
-            <label>送信画像の長辺 (px)
-              <select name="maxSide">
-                <option value="auto">自動 (選んだ画像・動画は元の大きさ、カメラは 960)</option>
-                <option value="640">640 (軽い)</option>
-                <option value="1280">1280 (小さいフンも見やすい)</option>
-                <option value="1920">1920</option>
-                <option value="3840">3840 (4K。重い)</option>
-              </select>
-            </label>
-          </fieldset>
         </details>
         <div class="buttons">
           <button value="cancel" formnovalidate>キャンセル</button>

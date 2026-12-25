@@ -1,8 +1,10 @@
 """YOLOv8 (ONNX Runtime) による物体検出。
 
-- ultralytics (PyTorch) をラズパイに入れずに済むよう、推論は ONNX Runtime + numpy だけで行う。
+- ブラウザ内検出 (web-camera/detector.js) と同じ手順を Python で持つ。学習した動画の評価
+  (training/video_tiles.py) と、ブラウザとの一致を確かめる固定データ (tests/web/) に使う。
+- 推論は ONNX Runtime + numpy だけで行う (PyTorch / ultralytics に頼らない)。
 - 初期状態は COCO 学習済みの yolov8n.onnx を使い、"dog" クラスで代用する。
-- カスタムモデル (例: "poop" クラス) に差し替える場合は MODEL_PATH と TARGET_CLASSES を変えるだけ。
+- カスタムモデル (例: "poop" クラス) に差し替える場合は、モデルと対象のクラスを渡すだけ。
   クラス名は ultralytics がエクスポート時に埋め込むメタデータ (names) から自動で読む。
 
 YOLOv8 の ONNX 出力は (1, 4 + クラス数, アンカー数) で、先頭 4 つは入力画像座標の (cx, cy, w, h)。

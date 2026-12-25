@@ -5,7 +5,7 @@
   "compatibility_date": "2026-11-13",
   "assets": {
     "directory": "./site",
-    // 見つからないパスは 404 にする (api/health が 404 → PWA が「サーバーなし」と判断する)
+    // 見つからないパスは 404 にする (ないファイルの代わりに index.html を返さない。vendor/ がないと分かるように)
     "not_found_handling": "none"
   },
   "workers_dev": true,

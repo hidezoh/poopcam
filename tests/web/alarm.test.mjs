@@ -88,7 +88,7 @@ test("targetLabels: 対象のクラスだけ (重ならない)。対象が分か
   };
   assert.deepEqual(targetLabels(r, new Set(["Poop"])), ["Poop"]);
   assert.deepEqual(targetLabels(r, new Set(["dog"])), []);
-  // TARGET_CLASSES が空のサーバーは、すべてのクラスを返す。何にでも鳴らさないように、検出では決めない
+  // 知らせる対象 (target_classes) が空のモデルは、すべてのクラスを返す。何にでも鳴らさないように、検出では決めない
   assert.deepEqual(targetLabels(r, new Set()), []);
   assert.deepEqual(targetLabels(r, null), []);
   assert.deepEqual(targetLabels({ ...r, notified: ["person"] }, new Set()), ["person"]);
@@ -136,7 +136,7 @@ test("見えなくなって 10 秒たつと止まる (今鳴っている音も�
   assert.equal(rings.length, n);
 });
 
-test("検出の結果が届かなくても (サーバーにつながらない)、最後に見つけた時刻から数えて止まる", async () => {
+test("検出の結果が届かなくても (推論が止まった)、最後に見つけた時刻から数えて止まる", async () => {
   const { time, alarm, rings } = setup({ duration: 0.8 });
   alarm.update(true);
   await time.advance(9.9);

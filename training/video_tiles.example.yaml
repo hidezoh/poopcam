@@ -6,9 +6,9 @@
 # フンの枠は、`python training/video_tiles.py candidates 動画 --out 出力先` の中央値の画像と
 # 候補の一覧を見て決める。決めたら `check` で、見えているかの判定を画像で確かめる。
 
-# 推論と同じタイル [列, 行]。.env の DETECT_TILE_COLS / DETECT_TILE_ROWS と合わせる
+# 推論と同じタイル [列, 行]。PWA の設定の「タイル」(既定 4x2) と合わせる
 layouts: [[3, 2], [4, 3]]
-overlap: 0.2           # DETECT_TILE_OVERLAP と同じ
+overlap: 0.2           # PWA のタイルを重ねる割合 (0.2) と同じ
 class_id: 1            # フンのクラス番号 (Roboflow の Dog Poop では Poop = 1)
 names: [Home, Poop]    # data.yaml のクラス名。ほかのデータセットと混ぜるときは、番号と名前を合わせる
 visible_diff: 10       # 参照との差 (グレーの平均絶対差) がこれ以下のコマを、フンが見えているとする

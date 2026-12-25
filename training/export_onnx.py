@@ -10,9 +10,7 @@ YOLO-World (学習なしで、文字で指定したクラスを検出する):
     pip install -e ".[world]"
     python training/export_onnx.py --weights yolov8s-worldv2.pt \
         --classes "dog poop" "dog feces" --output poop-world.onnx
-    # .env: MODEL_PATH=src/poopcam/models/poop-world.onnx
-    #       TARGET_CLASSES=["dog poop","dog feces"]
-  クラスは ONNX に焼き込まれるので、ラズパイ側に CLIP は不要。出力形式は YOLOv8 と同じ。
+  クラスは ONNX に焼き込まれるので、検出する側 (ブラウザ) に CLIP は不要。出力形式は YOLOv8 と同じ。
 
 クラス名は ONNX のメタデータ (names) に埋め込まれ、detector.py が自動で読む。
 """
@@ -62,7 +60,7 @@ def set_world_classes(model, classes: list[str], clip_weights: str | None = None
 def main() -> None:
     p = argparse.ArgumentParser(description="YOLOv8 / YOLO-World → ONNX エクスポート")
     p.add_argument("--weights", default="yolov8n.pt")
-    p.add_argument("--imgsz", type=int, default=640, help=".env の INPUT_SIZE と合わせる")
+    p.add_argument("--imgsz", type=int, default=640, help="入力の大きさ (推論も同じ)")
     p.add_argument("--opset", type=int, default=12)
     p.add_argument("--output", default=None, help="models/ 内のファイル名 (省略時は重みと同名)")
     p.add_argument("--classes", nargs="+", default=None,

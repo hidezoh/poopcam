@@ -11,8 +11,7 @@ docs/deploy-cloudflare.md の「確かめること」を自動にしたもの。
 - そのモデル (vendor/models/<名前>-v<版>.onnx) の SHA-256 が、一覧ファイルと同じ
 - sw.js が、手元の web-camera/sw.js と同じ (静的ファイルが、この版に替わっている)
 - ONNX Runtime Web の wasm がある。公開版では Content-Type が application/wasm
-- 公開版では、deploy/cloudflare/_headers のヘッダー (COOP / COEP など) が付き、api/health が 404
-  (PWA が「サーバーなし」と判断する)
+- 公開版では、deploy/cloudflare/_headers のヘッダー (COOP / COEP など) が付く
 - 公開用のフォルダでは、_headers が deploy/cloudflare/_headers と同じ
 
 公開版の URL はアカウントのサブドメインを含むので、ログに出さない (公開リポジトリの Actions の
@@ -213,12 +212,6 @@ def check_site(site: Site, exp: Expected) -> tuple[list[str], list[str]]:
                 problems.append("/ のヘッダーが _headers と違います: " + "、".join(wrong))
             else:
                 ok.append("/ に _headers のヘッダー (COOP / COEP など) が付いている")
-        status = site.get("api/health", body=False).status
-        if status != 404:
-            problems.append(f"/api/health が {status} です (404 のはず。PWA が「サーバーなし」と"
-                            "判断できない)")
-        else:
-            ok.append("/api/health は 404")
     else:
         r = _get_ok(site, "_headers", problems)
         if r is not None:
