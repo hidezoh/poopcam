@@ -86,9 +86,11 @@ function getDetector() {
   const pending = BrowserDetector.create({
     infoUrl: MODEL_INFO_URL,
     backend: settings.backend,
+    // 状態の欄は書き直さない。読み込みが進む間に、カメラを起動できなかった・監視を止めたなど、ほかの表示に
+    // 変わっていることがある (「準備しています」は、AI を待つ処理が自分で出す)
     onStatus: (t) => {
       diag.loading = t;
-      setState(PREPARING_TEXT, "busy");
+      renderDetails();
     },
   }).then((det) => {
     if (gen === detectorGen) {
@@ -505,6 +507,7 @@ async function tick() {
   const current = () => running && id === startId;
   inFlight = true;
   try {
+    if (!detectorReady) setState(PREPARING_TEXT, "busy"); // 読み込みに失敗したあとのやり直しでも出す
     const det = await getDetector();
     if (!current()) return;
     const at = video.currentTime; // 選んだ動画なら、このコマの再生位置で判定する
@@ -640,7 +643,7 @@ async function startFileVideo(file) {
   if (!current()) return;
   // 検出の準備 (モデルの読み込み) が済んでから、頭から再生する。
   // 準備の間も再生していると、その間のコマを検出しないまま進む (短い動画では最後まで)
-  setState("検出の準備中…", "busy");
+  setState(detectorReady ? "検出の準備中…" : PREPARING_TEXT, "busy");
   try {
     await getDetector();
   } catch (e) {
@@ -705,7 +708,7 @@ $("upload").addEventListener("change", async (ev) => {
   stage.classList.add("still");
   lastResult = null;
   drawOverlay();
-  setState("検出中…", "busy");
+  setState(detectorReady ? "検出中…" : PREPARING_TEXT, "busy");
   try {
     const det = await getDetector();
     if (!current()) return;
